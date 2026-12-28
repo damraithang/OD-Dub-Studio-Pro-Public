@@ -5,7 +5,7 @@ av==17.1.0
 ctranslate2==4.8.1
 demucs==4.1.0
 edge-tts==7.4.2
-fastapi==0.162.5
+fastapi==0.168.4
 funasr==1.4.29
 gemini-webapi==2.0.0
 huggingface-hub==0.36.2
