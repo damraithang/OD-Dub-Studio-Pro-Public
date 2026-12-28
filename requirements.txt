@@ -7,7 +7,7 @@ demucs==4.1.0
 edge-tts==7.4.2
 fastapi==0.162.5
 funasr==1.4.29
-gemini-webapi==2.0.0
+gemini-webapi==2.1.1
 huggingface-hub==0.36.2
 numpy==2.2.6
 playwright==1.65.3
