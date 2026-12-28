@@ -1,0 +1,14 @@
+# Snyk (https://snyk.io) policy file
+version: v1.25.0
+ignore: {}
+patch: {}
+exclude:
+  global:
+    - models/**
+    - temp/**
+    - builds/**
+    - dist/**
+    - projects/**
+    - reports/**
+    - .venv/**
+    - node_modules/**
