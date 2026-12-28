@@ -14,12 +14,53 @@
   :root {
     color-scheme: dark;
     --mac-bg: #141519;
+    --mac-bg-gradient:
+      radial-gradient(ellipse 68% 58% at 12% 10%, rgba(255, 255, 255, 0.10), transparent 64%),
+      radial-gradient(ellipse 60% 54% at 88% 12%, rgba(56, 132, 255, 0.13), transparent 60%),
+      radial-gradient(ellipse 56% 50% at 54% 94%, rgba(214, 219, 228, 0.08), transparent 62%),
+      radial-gradient(ellipse 46% 42% at 24% 68%, rgba(255, 159, 10, 0.045), transparent 58%);
+    --mac-orb-a: rgba(255, 255, 255, 0.065);
+    --mac-orb-b: rgba(10, 132, 255, 0.11);
     --mac-panel: rgba(36, 39, 46, 0.48);
+    --mac-panel-bg: linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.085) 0%,
+      rgba(255, 255, 255, 0.030) 48%,
+      rgba(24, 26, 32, 0.58) 100%
+    );
     --mac-toolbar: rgba(44, 47, 56, 0.44);
+    --mac-toolbar-bg: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.075) 0%,
+      rgba(255, 255, 255, 0.025) 100%
+    );
     --mac-well: rgba(18, 20, 25, 0.56);
+    --mac-popover-bg: linear-gradient(
+      160deg,
+      rgba(46, 49, 58, 0.86) 0%,
+      rgba(23, 25, 31, 0.92) 100%
+    );
     --mac-border: rgba(255, 255, 255, 0.14);
     --mac-border-strong: rgba(255, 255, 255, 0.24);
+    --mac-toolbar-border: rgba(255, 255, 255, 0.11);
+    --mac-popover-border: rgba(255, 255, 255, 0.18);
+    --mac-text: #f5f5f7;
+    --mac-select-bg: #1d1f26;
     --mac-blue: #0A84FF;
+    --mac-accent: #0A84FF;
+    --mac-accent-soft: #64D2FF;
+    --mac-accent-glow: rgba(10, 132, 255, 0.65);
+    --mac-btn-primary-bg: linear-gradient(180deg, #3b9eff 0%, #0A84FF 60%, #0070e0 100%);
+    --mac-btn-primary-shadow:
+      0 8px 22px rgba(10, 132, 255, 0.36),
+      0 2px 8px rgba(0, 0, 0, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.44);
+    --mac-btn-primary-shadow-hover:
+      0 12px 28px rgba(10, 132, 255, 0.48),
+      0 4px 12px rgba(0, 0, 0, 0.32),
+      inset 0 1px 0 rgba(255, 255, 255, 0.52);
+    --mac-scrollbar-thumb: rgba(255, 255, 255, 0.20);
+    --mac-scrollbar-thumb-hover: rgba(255, 255, 255, 0.38);
     --mac-green: #30D158;
     --mac-orange: #FF9F0A;
     --mac-red: #FF453A;
@@ -36,8 +77,8 @@
     font-family: 'SF Pro Text', 'SF Pro Display', 'Kantumruy Pro', 'Khmer OS Siemreap', system-ui, sans-serif;
     font-size: 14px;
     line-height: 1.6;
-    background-color: #141519;
-    color: #f5f5f7;
+    background-color: var(--mac-bg);
+    color: var(--mac-text);
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
@@ -58,20 +99,17 @@
   }
 
   select option {
-    background-color: #1d1f26;
-    color: #f5f5f7;
+    background-color: var(--mac-select-bg);
+    color: var(--mac-text);
   }
 }
 
 /* Glassy Dashboard V30 — Smoked Spatial Frosted Glass & Motion */
 .mac-desktop-bg {
   position: relative;
-  background-color: #141519;
-  background-image:
-    radial-gradient(ellipse 68% 58% at 12% 10%, rgba(255, 255, 255, 0.10), transparent 64%),
-    radial-gradient(ellipse 60% 54% at 88% 12%, rgba(56, 132, 255, 0.13), transparent 60%),
-    radial-gradient(ellipse 56% 50% at 54% 94%, rgba(214, 219, 228, 0.08), transparent 62%),
-    radial-gradient(ellipse 46% 42% at 24% 68%, rgba(255, 159, 10, 0.045), transparent 58%);
+  background-color: var(--mac-bg);
+  background-image: var(--mac-bg-gradient);
+  transition: background-color 0.28s ease;
 }
 
 @keyframes v30AmbientFloatA {
@@ -157,15 +195,10 @@
 }
 
 .mac-panel {
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.085) 0%,
-    rgba(255, 255, 255, 0.030) 48%,
-    rgba(24, 26, 32, 0.58) 100%
-  );
+  background: var(--mac-panel-bg);
   backdrop-filter: blur(36px) saturate(165%);
   -webkit-backdrop-filter: blur(36px) saturate(165%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--mac-border);
   box-shadow:
     0 22px 54px rgba(0, 0, 0, 0.50),
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
@@ -173,26 +206,18 @@
 }
 
 .mac-toolbar {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.075) 0%,
-    rgba(255, 255, 255, 0.025) 100%
-  );
+  background: var(--mac-toolbar-bg);
   backdrop-filter: blur(30px) saturate(160%);
   -webkit-backdrop-filter: blur(30px) saturate(160%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.11);
+  border-bottom: 1px solid var(--mac-toolbar-border);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .mac-popover {
-  background: linear-gradient(
-    160deg,
-    rgba(46, 49, 58, 0.86) 0%,
-    rgba(23, 25, 31, 0.92) 100%
-  );
+  background: var(--mac-popover-bg);
   backdrop-filter: blur(40px) saturate(185%);
   -webkit-backdrop-filter: blur(40px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--mac-popover-border);
   box-shadow:
     0 26px 68px rgba(0, 0, 0, 0.70),
     0 0 0 1px rgba(255, 255, 255, 0.06),
@@ -228,13 +253,10 @@
 .mac-btn-primary {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(180deg, #3b9eff 0%, #0A84FF 60%, #0070e0 100%);
+  background: var(--mac-btn-primary-bg);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow:
-    0 8px 22px rgba(10, 132, 255, 0.36),
-    0 2px 8px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.44);
+  box-shadow: var(--mac-btn-primary-shadow);
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, filter 0.2s ease;
 }
 
@@ -257,10 +279,7 @@
 .mac-btn-primary:hover:not(:disabled) {
   transform: translateY(-2px);
   filter: brightness(1.06);
-  box-shadow:
-    0 12px 28px rgba(10, 132, 255, 0.48),
-    0 4px 12px rgba(0, 0, 0, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.52);
+  box-shadow: var(--mac-btn-primary-shadow-hover);
 }
 
 .mac-btn-green {
@@ -296,12 +315,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.20);
+  background: var(--mac-scrollbar-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.38);
+  background: var(--mac-scrollbar-thumb-hover);
 }
 
 /* Frosted VisionOS Range Slider */
@@ -322,14 +341,14 @@ input[type='range'].studio-range::-webkit-slider-thumb {
   height: 14px;
   border-radius: 9999px;
   background: #ffffff;
-  border: 1.5px solid #0A84FF;
-  box-shadow: 0 0 10px rgba(10, 132, 255, 0.65), 0 1px 4px rgba(0, 0, 0, 0.55);
+  border: 1.5px solid var(--mac-accent);
+  box-shadow: 0 0 10px var(--mac-accent-glow), 0 1px 4px rgba(0, 0, 0, 0.55);
   transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.16s ease;
 }
 
 input[type='range'].studio-range::-webkit-slider-thumb:hover {
   transform: scale(1.18);
-  box-shadow: 0 0 14px rgba(10, 132, 255, 0.88), 0 1px 4px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 0 14px var(--mac-accent-glow), 0 1px 4px rgba(0, 0, 0, 0.6);
 }
 
 .khmer-safe {
@@ -386,6 +405,21 @@ input[type='range'].studio-range::-webkit-slider-thumb:hover {
   50% { transform: scaleX(-1); }
 }
 
+@keyframes loopNudge {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(1.2px) scale(1.06); }
+}
+
+@keyframes loopSparkle {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  50% { transform: scale(1.14) rotate(8deg); }
+}
+
+@keyframes loopLogoFloat {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-1.5px) scale(1.04); }
+}
+
 .icon-loop-zap { animation: loopZap 2.1s ease-in-out infinite; }
 .icon-loop-music { animation: loopBob 1.8s ease-in-out infinite; }
 .icon-loop-sub { animation: loopBreath 2.3s ease-in-out infinite; }
@@ -397,6 +431,107 @@ input[type='range'].studio-range::-webkit-slider-thumb:hover {
 .icon-loop-flip { animation: loopFlip 2.6s ease-in-out infinite; }
 .icon-loop-clean { animation: loopWiggle 2.4s ease-in-out infinite; }
 .icon-loop-log { animation: loopBlink 1.9s ease-in-out infinite; }
+.v30-logo-float { animation: loopLogoFloat 3.2s ease-in-out infinite; }
+
+/* Global Live Animations for All Lucide Icons */
+.lucide {
+  transform-origin: center;
+  transition: scale 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.2s ease;
+}
+
+.lucide:not(.animate-spin):not(.animate-pulse):not(.animate-bounce):not([class*="icon-loop-"]):not([class*="rotate-"]) {
+  animation: loopBreath 2.6s ease-in-out infinite;
+}
+
+.lucide-settings:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopSpinSlow 14s linear infinite;
+}
+
+.lucide-palette:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopSpinSlow 10s linear infinite;
+}
+
+.lucide-sparkles:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopSparkle 2.3s ease-in-out infinite;
+}
+
+.lucide-zap:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopZap 2.1s ease-in-out infinite;
+}
+
+.lucide-music:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-volume-2:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-volume-x:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-file-audio:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-mic:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopBob 1.9s ease-in-out infinite;
+}
+
+.lucide-video:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-film:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-list-video:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-monitor:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-smartphone:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-folder-plus:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-folder-open:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-upload-cloud:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-cloud-upload:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-download:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-image:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-image-plus:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopFloatTilt 2.6s ease-in-out infinite;
+}
+
+.lucide-trash-2:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-scissors:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-triangle-alert:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-alert-triangle:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopWiggle 2.5s ease-in-out infinite;
+}
+
+.lucide-timer:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-clock:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-terminal:not(.animate-spin):not([class*="icon-loop-"]),
+.lucide-wifi-off:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopBlink 2.0s ease-in-out infinite;
+}
+
+.lucide-droplet:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopDrop 2.0s ease-in-out infinite;
+}
+
+.lucide-flip-horizontal-2:not(.animate-spin):not([class*="icon-loop-"]) {
+  animation: loopFlip 2.6s ease-in-out infinite;
+}
+
+.lucide-chevron-down:not([class*="rotate-"]),
+.lucide-chevron-up:not([class*="rotate-"]),
+.lucide-chevron-right:not([class*="rotate-"]),
+.lucide-arrow-right:not([class*="rotate-"]) {
+  animation: loopNudge 2.2s ease-in-out infinite;
+}
+
+button:not(:disabled):hover .lucide:not(.animate-spin),
+a:hover .lucide:not(.animate-spin) {
+  scale: 1.16;
+  filter: drop-shadow(0 0 6px var(--mac-accent-glow));
+}
+
+button:not(:disabled):active .lucide:not(.animate-spin) {
+  scale: 0.92;
+}
+
+button:not(:disabled):hover .lucide-settings {
+  animation-duration: 3s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lucide,
+  [class*="icon-loop-"],
+  .v30-logo-float {
+    animation: none !important;
+  }
+}
 
 /* Sidebar V11 — Rich Burgundy Glass, Capsule Pills & Staggered Reveal */
 @keyframes v11PanelReveal {

@@ -8,9 +8,7 @@ import {
   Mic,
   Captions,
   FolderOpen,
-  ExternalLink,
-  Maximize2,
-  Minimize2
+  ExternalLink
 } from 'lucide-react';
 import { DEFAULT_COLOR_FILTER } from '../../constants/studio';
 import StudioToolbar from './StudioToolbar';
@@ -175,26 +173,6 @@ export default function VideoPreviewPanel({
             >
               — {selectedVideo.name}
             </span>
-          )}
-          {onToggleExpand && (
-            <button
-              type="button"
-              onClick={onToggleExpand}
-              title={isExpanded ? 'បង្រួម Video Preview មកធម្មតា (Esc)' : 'ពង្រីក Video Preview ឲ្យធំ ងាយស្រួលមើល'}
-              aria-label={isExpanded ? 'បង្រួម Video Preview មកធម្មតា' : 'ពង្រីក Video Preview ឲ្យធំ'}
-              className={[
-                'inline-flex items-center justify-center rounded-lg border p-1 transition shrink-0',
-                isExpanded
-                  ? 'bg-[#0A84FF]/22 border-[#0A84FF]/55 text-[#8acaff]'
-                  : 'bg-white/[0.06] hover:bg-white/[0.14] border-white/[0.12] text-white/75 hover:text-white'
-              ].join(' ')}
-            >
-              {isExpanded ? (
-                <Minimize2 className="w-3.5 h-3.5 text-[#64D2FF]" />
-              ) : (
-                <Maximize2 className="w-3.5 h-3.5 text-[#64D2FF]" />
-              )}
-            </button>
           )}
         </div>
 

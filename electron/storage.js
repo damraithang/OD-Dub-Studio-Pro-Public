@@ -171,6 +171,7 @@ class StudioStorage {
   getDefaultSettings() {
     return {
       exportDir: this.buildsDir,
+      theme: 'smoked-glass',
       asrModel: 'sensevoice-fsmn-vad',
       geminiModel: 'gemini-2.5-flash',
       geminiKeys: [],

@@ -6,6 +6,7 @@ import {
   Settings
 } from 'lucide-react';
 import { ASR_MODEL_OPTIONS, createDefaultProjectState } from './constants/studio';
+import { applyTheme, getStoredThemeId, resolveTheme } from './constants/themes';
 import {
   applyFxOverlayToAllProjects,
   cloneFxOverlayState,
@@ -32,6 +33,8 @@ import RouterAccountQuotaList, {
   RouterQuotaSummaryBar
 } from './components/RouterAccountQuotaList';
 import StartupReadinessModal from './components/StartupReadinessModal';
+import ImageTranslatorModal from './components/ImageTranslatorModal';
+import ThemePicker from './components/ThemePicker';
 import Toast from './components/Toast';
 
 function mergeKeyStatusUpdate(prev, update) {
@@ -81,6 +84,7 @@ export default function App() {
   const [isPreviewExpanded, setIsPreviewExpanded] = useState(false);
   const [showLogDrawer, setShowLogDrawer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showImageTranslator, setShowImageTranslator] = useState(false);
 
   const [isIngesting, setIsIngesting] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -106,6 +110,8 @@ export default function App() {
   const [showErrorPopover, setShowErrorPopover] = useState(false);
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [showModelPopover, setShowModelPopover] = useState(false);
+  const [showThemePopover, setShowThemePopover] = useState(false);
+  const [activeThemeId, setActiveThemeId] = useState(() => getStoredThemeId());
   const [revealQuotaEmails, setRevealQuotaEmails] = useState(false);
   const [isRefreshingRouterQuota, setIsRefreshingRouterQuota] = useState(false);
   const [reloginErrorEmail, setReloginErrorEmail] = useState('');
@@ -2261,15 +2267,41 @@ export default function App() {
   }, [showModelPopover]);
 
   useEffect(() => {
+    if (settings?.theme) {
+      const resolved = resolveTheme(settings.theme).id;
+      setActiveThemeId(resolved);
+      applyTheme(resolved);
+    } else {
+      applyTheme(activeThemeId);
+    }
+  }, [settings?.theme]);
+
+  const handleSelectTheme = useCallback(async (theme) => {
+    const resolved = applyTheme(theme?.id);
+    setActiveThemeId(resolved.id);
+    setShowThemePopover(false);
+    setSettings((prev) => (prev ? { ...prev, theme: resolved.id } : prev));
+    try {
+      if (window.odApi?.saveSettings) {
+        const saved = await window.odApi.saveSettings({ theme: resolved.id });
+        if (saved) setSettings(saved);
+      }
+    } catch {
+      // localStorage already updated
+    }
+    showToast(`បានប្តូរ Theme៖ ${resolved.name}`, 'success');
+  }, [showToast]);
+
+  useEffect(() => {
     if (!isPreviewExpanded) return;
     const onKey = (e) => {
       if (e.key !== 'Escape') return;
-      if (contextMenu || showSettings || showModelPopover || showQuotaPopover || showErrorPopover) return;
+      if (contextMenu || showSettings || showImageTranslator || showModelPopover || showThemePopover || showQuotaPopover || showErrorPopover) return;
       setIsPreviewExpanded(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isPreviewExpanded, contextMenu, showSettings, showModelPopover, showQuotaPopover, showErrorPopover]);
+  }, [isPreviewExpanded, contextMenu, showSettings, showImageTranslator, showModelPopover, showThemePopover, showQuotaPopover, showErrorPopover]);
 
   useEffect(() => {
     if (!window.odApi?.getGeminiRouterStatus) return;
@@ -2567,8 +2599,14 @@ export default function App() {
     >
       {/* Glassy V30 Ambient Spatial Depth Orbs */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
-        <div className="v30-ambient-orb-a absolute -top-28 -left-24 w-[480px] h-[480px] rounded-full bg-white/[0.065] blur-[120px]" />
-        <div className="v30-ambient-orb-b absolute -top-20 -right-20 w-[520px] h-[520px] rounded-full bg-[#0A84FF]/[0.11] blur-[130px]" />
+        <div
+          className="v30-ambient-orb-a absolute -top-28 -left-24 w-[480px] h-[480px] rounded-full blur-[120px] transition-colors duration-300"
+          style={{ backgroundColor: 'var(--mac-orb-a)' }}
+        />
+        <div
+          className="v30-ambient-orb-b absolute -top-20 -right-20 w-[520px] h-[520px] rounded-full blur-[130px] transition-colors duration-300"
+          style={{ backgroundColor: 'var(--mac-orb-b)' }}
+        />
       </div>
 
       {/* macOS Unified Titlebar / Toolbar */}
@@ -2587,7 +2625,7 @@ export default function App() {
             src="./app-icon.png"
             alt="OD Dub Studio Pro"
             draggable={false}
-            className="w-8 h-8 object-contain select-none shrink-0 drop-shadow-[0_4px_12px_rgba(255,255,255,0.20)]"
+            className="v30-logo-float w-8 h-8 object-contain select-none shrink-0 drop-shadow-[0_4px_12px_rgba(255,255,255,0.20)]"
           />
           <h1 className="text-[14px] font-semibold tracking-tight text-white/95 truncate">
             OD Dub Studio Pro
@@ -2601,6 +2639,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setShowModelPopover((prev) => !prev);
+                  setShowThemePopover(false);
                   setShowQuotaPopover(false);
                   setShowErrorPopover(false);
                 }}
@@ -2708,6 +2747,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setShowQuotaPopover((prev) => !prev);
+                      setShowThemePopover(false);
                       window.odApi?.getGeminiRouterStatus?.().then(syncRouterStatusAndPrune).catch(() => {});
                     }}
                     title={`Gemini Router: ${ready}/${total} ${statusLabel}${quotaChipText} (ចុចដើម្បីមើល Quota តាម Gmail នីមួយៗ)`}
@@ -2770,7 +2810,10 @@ export default function App() {
             <div ref={errorPopoverRef} className="relative">
               <button
                 type="button"
-                onClick={() => setShowErrorPopover((prev) => !prev)}
+                onClick={() => {
+                  setShowErrorPopover((prev) => !prev);
+                  setShowThemePopover(false);
+                }}
                 title={accountAndKeyErrors.map((e) => `${e.displayIdentity}: ${sanitizeSensitiveText(e.message)}`).join('\n')}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF453A]/18 hover:bg-[#FF453A]/28 border border-[#FF453A]/45 px-2.5 py-1 text-[11.5px] font-semibold text-[#ff9f99] transition whitespace-nowrap shadow-[0_2px_8px_rgba(255,69,58,0.2)]"
               >
@@ -2849,9 +2892,25 @@ export default function App() {
             );
           })()}
 
+          <ThemePicker
+            open={showThemePopover}
+            activeThemeId={activeThemeId}
+            onToggle={() => {
+              setShowThemePopover((prev) => !prev);
+              setShowModelPopover(false);
+              setShowQuotaPopover(false);
+              setShowErrorPopover(false);
+            }}
+            onClose={() => setShowThemePopover(false)}
+            onSelectTheme={handleSelectTheme}
+          />
+
           <button
             type="button"
-            onClick={() => setShowSettings(true)}
+            onClick={() => {
+              setShowThemePopover(false);
+              setShowSettings(true);
+            }}
             aria-label="កំណត់ Model"
             title="កំណត់ Model (ASR & Gemini API Keys)"
             className="v30-lift group w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.15] hover:border-white/[0.30] inline-flex items-center justify-center text-[#f5f5f7] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] shrink-0"
@@ -2985,6 +3044,7 @@ export default function App() {
             onExportDubAudio={handleExportDubAudio}
             onExportSrt={handleExportSrt}
             onAddCue={handleAddSubtitleCue}
+            onOpenImageTranslator={() => setShowImageTranslator(true)}
             onUpdateCue={(cueId, patch) => {
               const affectsAudio =
                 Object.prototype.hasOwnProperty.call(patch, 'echoPct') ||
@@ -3368,6 +3428,19 @@ export default function App() {
           onClose={() => setShowSettings(false)}
         />
       )}
+
+      <ImageTranslatorModal
+        open={showImageTranslator}
+        hasSelectedVideo={Boolean(selectedVideo)}
+        onUseAsIntroThumb={(patch) =>
+          updateActiveProject((p) => ({
+            ...p,
+            introThumb: { ...p.introThumb, ...patch }
+          }))
+        }
+        onNotify={showToast}
+        onClose={() => setShowImageTranslator(false)}
+      />
 
       <StartupReadinessModal
         open={startupModalOpen}

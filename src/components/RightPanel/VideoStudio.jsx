@@ -399,12 +399,12 @@ export default function VideoStudio({
               viewBox="0 0 64 56"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
-              className="drop-shadow-[0_6px_18px_rgba(10,132,255,0.35)]"
+              className="icon-loop-media drop-shadow-[0_6px_18px_rgba(10,132,255,0.35)]"
               aria-hidden="true"
             >
-              <circle cx="49" cy="8" r="2.2" fill="#FF9F0A" />
-              <circle cx="56" cy="14" r="1.7" fill="#FFD60A" />
-              <circle cx="43" cy="13" r="1.4" fill="#FF9F0A" />
+              <circle cx="49" cy="8" r="2.2" fill="#FF9F0A" className="animate-pulse" />
+              <circle cx="56" cy="14" r="1.7" fill="#FFD60A" className="animate-pulse" />
+              <circle cx="43" cy="13" r="1.4" fill="#FF9F0A" className="animate-pulse" />
               <rect
                 x="12"
                 y="16"

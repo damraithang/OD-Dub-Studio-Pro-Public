@@ -169,7 +169,71 @@ function isInvalidKeyErrorLocal(status, message = '') {
 }
 
 function isNonJsonFormatError(err) {
-  return Boolean(err?.isNonJson || /non-json|empty response/i.test(String(err?.message || '')));
+  return Boolean(err?.isNonJson || /non-json|empty response|incomplete translation/i.test(String(err?.message || '')));
+}
+
+function assertBatchCompleteness(items, resultMap, genderOnly = false) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  let expectedCount = 0;
+  let missingCount = 0;
+  for (let idx = 0; idx < items.length; idx++) {
+    if (shouldSkipCueTranslation(items[idx]?.text)) continue;
+    expectedCount += 1;
+    const entry = resultMap.get(idx);
+    if (genderOnly) {
+      if (!normalizeSpeakerGender(entry?.gender)) missingCount += 1;
+    } else {
+      const kmVal = String(entry?.km || '').trim();
+      if (!kmVal || !containsKhmer(kmVal)) missingCount += 1;
+    }
+  }
+  if (expectedCount === 0) return;
+  const tooManyMissing = genderOnly
+    ? (expectedCount >= 4 && missingCount >= Math.max(3, Math.ceil(expectedCount * 0.25)))
+    : (
+        missingCount === expectedCount ||
+        (expectedCount <= 3 ? missingCount >= 2 : missingCount >= Math.max(2, Math.ceil(expectedCount * 0.15)))
+      );
+  if (tooManyMissing) {
+    const err = new Error(
+      `AI translator returned incomplete ${genderOnly ? 'speaker labels' : 'translation'} (${expectedCount - missingCount}/${expectedCount} lines)`
+    );
+    err.isNonJson = true;
+    err.isIncomplete = true;
+    throw err;
+  }
+}
+
+async function repairBadTranslationIndices({ output, rawOutputs = null, badIndices = [], repairBatchFn, tag = 'Translate Guard', onLog }) {
+  if (!Array.isArray(badIndices) || badIndices.length === 0) return;
+  onLog?.('warn', `[${tag}] Re-translating ${badIndices.length} missing/invalid line(s) into pure Khmer...`);
+  const chunkLimit = 15;
+  for (let start = 0; start < badIndices.length; start += chunkLimit) {
+    const sliceIndices = badIndices.slice(start, start + chunkLimit);
+    const retryBatch = sliceIndices.map((idx) => output[idx]);
+    try {
+      const repairedLines = await repairBatchFn(retryBatch, sliceIndices);
+      sliceIndices.forEach((origIdx, j) => {
+        const repairedRow = repairedLines?.[j];
+        const km = String(repairedRow?.kmText || '').trim();
+        if (km && containsKhmer(km)) {
+          output[origIdx] = {
+            ...output[origIdx],
+            kmText: km,
+            speakerGender: resolveCueGender(
+              output[origIdx],
+              repairedRow.speakerGender || output[origIdx].speakerGender
+            )
+          };
+          if (Array.isArray(rawOutputs)) {
+            rawOutputs[origIdx] = km;
+          }
+        }
+      });
+    } catch (err) {
+      onLog?.('warn', `[${tag}] Repair chunk (${sliceIndices.length} lines) failed: ${err.message}`);
+    }
+  }
 }
 
 function extractBalancedCandidates(cleaned) {
@@ -371,6 +435,7 @@ async function callGeminiBatch({ apiKey, model, items, returnRaw = false, system
 
   const candidateText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   const resultMap = parseJsonTranslationArray(candidateText, genderOnly);
+  assertBatchCompleteness(items, resultMap, genderOnly);
   const rawOutputs = [];
 
   const lines = items.map((it, idx) => {
@@ -387,7 +452,7 @@ async function callGeminiBatch({ apiKey, model, items, returnRaw = false, system
       };
     }
     const km = entry?.km;
-    const rawOut = km || localTranslateCnToKm(verifiedText, idx);
+    const rawOut = km || (shouldSkipCueTranslation(it.text) ? String(it.text || '').trim() : it.kmText || '');
     rawOutputs.push(rawOut);
     const kmText = shouldSkipCueTranslation(it.text) ? rawOut : sanitizeKhmerText(rawOut) || rawOut;
     return {
@@ -616,6 +681,7 @@ async function callOpenAICompatBatch({ endpoint, apiKey, model, batch, returnRaw
 
   const content = json?.choices?.[0]?.message?.content || '';
   const resultMap = parseJsonTranslationArray(content, genderOnly);
+  assertBatchCompleteness(batch, resultMap, genderOnly);
   const rawOutputs = [];
   const lines = batch.map((orig, idx) => {
     const entry = resultMap.get(idx);
@@ -1007,34 +1073,56 @@ async function translateWithGeminiRouter(lines, settings = {}, onLog, runtimeCtx
     }
   }
 
-  if (badIndices.length > 0 && badIndices.length <= 20) {
-    onLog?.('warn', `[Gemini Router Guard] Re-translating ${badIndices.length} line(s) into pure Khmer...`);
-    try {
-      const retryBatch = badIndices.map((idx) => output[idx]);
-      const { lines: repairedLines } = await callRouterBatchWithRetry({
-        endpoint,
-        model,
-        batch: retryBatch,
-        routerLimit: routerGlobalLimit,
-        onLog,
-        systemPrompt: `${SYSTEM_TRANSLATION_PROMPT} Previous output missed Khmer or leaked non-Khmer characters. Rewrite strictly in 100% pure Khmer script only.`
-      });
-      badIndices.forEach((origIdx, j) => {
-        const repairedRow = repairedLines[j];
-        if (repairedRow?.kmText && containsKhmer(repairedRow.kmText)) {
-          output[origIdx] = {
-            ...output[origIdx],
-            kmText: repairedRow.kmText,
-            speakerGender: resolveCueGender(
-              output[origIdx],
-              repairedRow.speakerGender || output[origIdx].speakerGender
-            )
-          };
+  if (badIndices.length > 0) {
+    const repairPrompt = `${SYSTEM_TRANSLATION_PROMPT} Previous output missed Khmer or leaked non-Khmer characters. Rewrite strictly in 100% pure Khmer script only.`;
+    await repairBadTranslationIndices({
+      output,
+      rawOutputs,
+      badIndices,
+      tag: 'Gemini Router Guard',
+      onLog,
+      repairBatchFn: async (retryBatch) => {
+        try {
+          const { lines: repairedLines } = await callRouterBatchWithRetry({
+            endpoint,
+            model,
+            batch: retryBatch,
+            routerLimit: routerGlobalLimit,
+            onLog,
+            signal: runtimeCtx.signal || null,
+            systemPrompt: repairPrompt
+          });
+          return repairedLines;
+        } catch (routerErr) {
+          if (groqKeys.length === 0) throw routerErr;
+          const rotated = await runWithGroqKeyRotation(
+            {
+              keys: groqKeys,
+              activeKeyIndex: groqKeyCursor % groqKeys.length,
+              tag: 'Router->Groq Guard Rescue',
+              onLog,
+              onKeyStatus: runtimeCtx.onGroqKeyStatus
+            },
+            async (apiKey) => {
+              const out = await callGroqBatchWithFallbackModel({
+                apiKey,
+                model: groqModel,
+                batch: retryBatch,
+                returnRaw: true,
+                systemPrompt: repairPrompt,
+                signal: runtimeCtx.signal || null,
+                tag: 'Router->Groq Guard Rescue',
+                onLog
+              });
+              if (out.resolvedModel) groqModel = out.resolvedModel;
+              return out.res;
+            }
+          );
+          groqKeyCursor = rotated.activeKeyIndex;
+          return rotated.result.lines;
         }
-      });
-    } catch {
-      // keep initial sanitized output if optional repair pass fails
-    }
+      }
+    });
   }
 
   onLog?.('success', `[Gemini Router] Translated ${output.length} lines into Khmer without API Key (${model}).`);
@@ -1388,31 +1476,23 @@ async function translateWithCrossPoolRotation(lines, settings = {}, onLog, onKey
     }
   }
 
-  if (badIndices.length > 0 && badIndices.length <= 20) {
-    onLog?.('warn', `[Rotate Pool Guard] Re-translating ${badIndices.length} line(s) into pure Khmer...`);
-    try {
-      const retryBatch = badIndices.map((idx) => output[idx]);
-      const { lines: repairedLines } = await runBatchAcrossPool(
-        retryBatch,
-        `Repair ${badIndices.length} cue(s)`,
-        `${SYSTEM_TRANSLATION_PROMPT} Previous output missed Khmer or leaked non-Khmer characters. Rewrite strictly in 100% pure Khmer script only.`
-      );
-      badIndices.forEach((origIdx, j) => {
-        const repairedRow = repairedLines[j];
-        if (repairedRow?.kmText && containsKhmer(repairedRow.kmText)) {
-          output[origIdx] = {
-            ...output[origIdx],
-            kmText: repairedRow.kmText,
-            speakerGender: resolveCueGender(
-              output[origIdx],
-              repairedRow.speakerGender || output[origIdx].speakerGender
-            )
-          };
-        }
-      });
-    } catch {
-      // keep initial sanitized output if optional repair pass fails
-    }
+  if (badIndices.length > 0) {
+    const repairPrompt = `${SYSTEM_TRANSLATION_PROMPT} Previous output missed Khmer or leaked non-Khmer characters. Rewrite strictly in 100% pure Khmer script only.`;
+    await repairBadTranslationIndices({
+      output,
+      rawOutputs,
+      badIndices,
+      tag: 'Rotate Pool Guard',
+      onLog,
+      repairBatchFn: async (retryBatch) => {
+        const { lines: repairedLines } = await runBatchAcrossPool(
+          retryBatch,
+          `Repair ${retryBatch.length} cue(s)`,
+          repairPrompt
+        );
+        return repairedLines;
+      }
+    });
   }
 
   const usedList = [...usedProviders];
@@ -1590,28 +1670,29 @@ async function translateWithPollinations(lines, onLog) {
     }
   }
 
-  if (badIndices.length > 0 && badIndices.length <= 20) {
-    onLog?.('warn', `[Quality Guard] Re-translating ${badIndices.length} line(s) to remove mixed foreign scripts...`);
-    try {
-      const retryBatch = badIndices.map((idx) => lines[idx]);
-      const retryMap = await callPollinationsBatch(
-        retryBatch,
-        'Previous output leaked non-Khmer characters or missed lines. Rewrite strictly in 100% pure Khmer script only.'
-      );
-      badIndices.forEach((origIdx, j) => {
-        const entry = retryMap.get(j);
-        const repaired = sanitizeKhmerText(entry?.km || '');
-        if (repaired && containsKhmer(repaired)) {
-          output[origIdx] = {
-            ...output[origIdx],
+  if (badIndices.length > 0) {
+    await repairBadTranslationIndices({
+      output,
+      rawOutputs: rawResults,
+      badIndices,
+      tag: 'Quality Guard',
+      onLog,
+      repairBatchFn: async (retryBatch) => {
+        const retryMap = await callPollinationsBatch(
+          retryBatch,
+          'Previous output leaked non-Khmer characters or missed lines. Rewrite strictly in 100% pure Khmer script only.'
+        );
+        return retryBatch.map((orig, j) => {
+          const entry = retryMap.get(j);
+          const repaired = sanitizeKhmerText(entry?.km || '');
+          return {
+            ...orig,
             kmText: repaired,
-            speakerGender: resolveCueGender(lines[origIdx], entry?.gender || output[origIdx].speakerGender)
+            speakerGender: resolveCueGender(orig, entry?.gender || orig.speakerGender)
           };
-        }
-      });
-    } catch {
-      // Keep sanitized output if cooldown hits on optional repair pass
-    }
+        });
+      }
+    });
   }
 
   onLog?.('success', `[Pollinations AI] Translated ${output.length} lines into pure Khmer successfully.`);
@@ -2019,7 +2100,96 @@ async function refineSpeakerGendersWithAi(lines, settings = {}, onLog, onKeyStat
   return tryFinish({ lines: preparedLines, provider: 'acoustic-cluster' });
 }
 
+async function ensureAllCuesTranslated(res, settings = {}, onLog, onKeyStatus, runtimeCtx = {}) {
+  const lines = Array.isArray(res?.lines) ? [...res.lines] : [];
+  const findMissing = () => {
+    const idxs = [];
+    for (let i = 0; i < lines.length; i++) {
+      const orig = String(lines[i]?.text || '').trim();
+      const km = String(lines[i]?.kmText || '').trim();
+      if (!shouldSkipCueTranslation(orig) && (!km || !containsKhmer(km))) {
+        idxs.push(i);
+      }
+    }
+    return idxs;
+  };
+
+  let missing = findMissing();
+  if (missing.length === 0) return res;
+
+  const mode = String(settings.translateMode || 'auto').trim();
+  const keys = resolveGeminiKeys(settings);
+  const groqKeys = resolveGroqKeys(settings);
+  const compatUrl = String(settings.openaiApiUrl || '').trim();
+  const hasNonGroqOpenAi =
+    Boolean(compatUrl) &&
+    !compatUrl.toLowerCase().includes('groq.com') &&
+    (Boolean(String(settings.openaiApiKey || '').trim()) || isLocalEndpoint(compatUrl));
+  const appRoot = runtimeCtx.appRoot || path.resolve(__dirname, '..');
+  const tempDir = runtimeCtx.tempDir || path.join(appRoot, 'temp');
+  const nllbFiles = inspectNllbModelFiles(appRoot);
+
+  onLog?.('warn', `[Translate Completeness Guard] ${missing.length} cue(s) still missing Khmer translation; running fallback rescue...`);
+
+  const rescueSteps = [];
+  if (mode !== 'local-nllb') {
+    if (groqKeys.length > 0 && res?.provider !== 'groq') {
+      rescueSteps.push(() => translateWithGroqKeyRotation(missing.map((i) => lines[i]), settings, onLog, runtimeCtx.onGroqKeyStatus, runtimeCtx));
+    }
+    if (keys.length > 0 && res?.provider !== 'gemini') {
+      rescueSteps.push(() => translateWithGeminiKeyRotation(missing.map((i) => lines[i]), settings, onLog, onKeyStatus, runtimeCtx));
+    }
+    if (hasNonGroqOpenAi && res?.provider !== 'openai-compat') {
+      rescueSteps.push(() => translateWithOpenAICompat(missing.map((i) => lines[i]), settings, onLog, runtimeCtx));
+    }
+    if (res?.provider !== 'pollinations') {
+      rescueSteps.push(() => translateWithPollinations(missing.map((i) => lines[i]), onLog));
+    }
+    if (nllbFiles.ready) {
+      rescueSteps.push(() => translateWithLocalNllb(missing.map((i) => lines[i]), { appRoot, tempDir }, onLog));
+    }
+    if (res?.provider !== 'mymemory') {
+      rescueSteps.push(() => translateWithMyMemory(missing.map((i) => lines[i]), onLog));
+    }
+  } else if (nllbFiles.ready) {
+    rescueSteps.push(() => translateWithLocalNllb(missing.map((i) => lines[i]), { appRoot, tempDir }, onLog));
+  }
+
+  for (const runStep of rescueSteps) {
+    if (missing.length === 0) break;
+    try {
+      const rescued = await runStep();
+      const rescuedLines = Array.isArray(rescued?.lines) ? rescued.lines : [];
+      missing.forEach((origIdx, j) => {
+        const cand = rescuedLines[j];
+        const km = String(cand?.kmText || '').trim();
+        if (km && containsKhmer(km)) {
+          lines[origIdx] = {
+            ...lines[origIdx],
+            kmText: km,
+            speakerGender: resolveCueGender(lines[origIdx], cand.speakerGender || lines[origIdx].speakerGender)
+          };
+        }
+      });
+      missing = findMissing();
+    } catch (err) {
+      onLog?.('warn', `[Translate Completeness Guard] Rescue step failed: ${err.message}`);
+    }
+  }
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Translation incomplete: ${missing.length} line(s) still missing Khmer text (starting at cue #${missing[0] + 1}).`
+    );
+  }
+  return { ...res, lines };
+}
+
 async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatus, runtimeCtx = {}) {
+  const finish = async (res) => finalizeTranslatedResult(
+    await ensureAllCuesTranslated(res, settings, onLog, onKeyStatus, runtimeCtx),
+    onLog
+  );
   const mode = String(settings.translateMode || 'auto').trim();
   const keys = resolveGeminiKeys(settings);
   const groqKeys = resolveGroqKeys(settings);
@@ -2040,7 +2210,7 @@ async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatu
   if (mode === 'rotate-all') {
     try {
       const res = await translateWithCrossPoolRotation(preparedLines, settings, onLog, onKeyStatus, runtimeCtx);
-      return finalizeTranslatedResult(res, onLog);
+      return finish(res);
     } catch (err) {
       fallbackReason = err.message;
       errors.push(`Rotate Pool: ${err.message}`);
@@ -2049,47 +2219,47 @@ async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatu
   } else {
     if (mode === 'gemini') {
       const res = await translateWithGeminiKeyRotation(preparedLines, settings, onLog, onKeyStatus, runtimeCtx);
-      return finalizeTranslatedResult(res, onLog);
+      return finish(res);
     }
     if (mode === 'gemini-router') {
       try {
         const res = await translateWithGeminiRouter(preparedLines, settings, onLog, runtimeCtx);
-        return finalizeTranslatedResult(res, onLog);
+        return finish(res);
       } catch (routerErr) {
         if (groqKeys.length > 0) {
           onLog?.('warn', `[Translate] Gemini Router failed (${routerErr.message}). Auto-falling back to Groq...`);
           const res = await translateWithGroqKeyRotation(preparedLines, settings, onLog, onGroqKeyStatus, runtimeCtx);
-          return finalizeTranslatedResult({ ...res, fallbackReason: routerErr.message }, onLog);
+          return finish({ ...res, fallbackReason: routerErr.message });
         }
         throw routerErr;
       }
     }
     if (mode === 'groq') {
       const res = await translateWithGroqKeyRotation(preparedLines, settings, onLog, onGroqKeyStatus, runtimeCtx);
-      return finalizeTranslatedResult(res, onLog);
+      return finish(res);
     }
     if (mode === 'openai-compat') {
       const res = await translateWithOpenAICompat(preparedLines, settings, onLog, runtimeCtx);
-      return finalizeTranslatedResult(res, onLog);
+      return finish(res);
     }
     if (mode === 'local-nllb') {
       const res = await translateWithLocalNllb(preparedLines, { appRoot, tempDir }, onLog);
-      return finalizeTranslatedResult(res, onLog);
+      return finish(res);
     }
     if (mode === 'pollinations') {
       const res = await translateWithPollinations(preparedLines, onLog);
-      return finalizeTranslatedResult(res, onLog);
+      return finish(res);
     }
     if (mode === 'mymemory') {
       const res = await translateWithMyMemory(preparedLines, onLog);
-      return finalizeTranslatedResult(res, onLog);
+      return finish(res);
     }
 
     // Auto chain: Gemini API -> Gemini Router (if Google accounts pooled) -> Groq -> Other AI API -> Pollinations -> NLLB-200 -> MyMemory
     if (keys.length > 0) {
       try {
         const res = await translateWithGeminiKeyRotation(preparedLines, settings, onLog, onKeyStatus, runtimeCtx);
-        return finalizeTranslatedResult(res, onLog);
+        return finish(res);
       } catch (err) {
         fallbackReason = err.message;
         errors.push(`Gemini: ${err.message}`);
@@ -2113,7 +2283,7 @@ async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatu
     if (hasGeminiRouterAccounts) {
       try {
         const res = await translateWithGeminiRouter(preparedLines, settings, onLog, runtimeCtx);
-        return finalizeTranslatedResult({ ...res, fallbackReason: keys.length > 0 ? fallbackReason : '' }, onLog);
+        return finish({ ...res, fallbackReason: keys.length > 0 ? fallbackReason : '' });
       } catch (err) {
         errors.push(`Gemini Router: ${err.message}`);
         onLog?.('warn', `[Translate] Gemini Router failed (${err.message}). Continuing to next fallback...`);
@@ -2123,7 +2293,7 @@ async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatu
     if (groqKeys.length > 0) {
       try {
         const res = await translateWithGroqKeyRotation(preparedLines, settings, onLog, onGroqKeyStatus, runtimeCtx);
-        return finalizeTranslatedResult({ ...res, fallbackReason }, onLog);
+        return finish({ ...res, fallbackReason });
       } catch (err) {
         errors.push(`Groq AI: ${err.message}`);
         onLog?.('warn', `[Translate] Groq fallback failed (${err.message}). Continuing...`);
@@ -2134,7 +2304,7 @@ async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatu
   if (hasNonGroqOpenAi) {
     try {
       const res = await translateWithOpenAICompat(preparedLines, settings, onLog, runtimeCtx);
-      return finalizeTranslatedResult({ ...res, fallbackReason }, onLog);
+      return finish({ ...res, fallbackReason });
     } catch (err) {
       errors.push(`AI Fallback API: ${err.message}`);
       onLog?.('warn', `[Translate] OpenAI-compatible fallback failed (${err.message}). Continuing...`);
@@ -2143,7 +2313,7 @@ async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatu
 
   try {
     const res = await translateWithPollinations(preparedLines, onLog);
-    return finalizeTranslatedResult({ ...res, fallbackReason }, onLog);
+    return finish({ ...res, fallbackReason });
   } catch (err) {
     errors.push(`Pollinations AI: ${err.message}`);
     onLog?.('warn', `[Translate] Pollinations fallback failed (${err.message}). Continuing...`);
@@ -2153,7 +2323,7 @@ async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatu
   if (nllbFiles.ready) {
     try {
       const res = await translateWithLocalNllb(preparedLines, { appRoot, tempDir }, onLog);
-      return finalizeTranslatedResult({ ...res, fallbackReason }, onLog);
+      return finish({ ...res, fallbackReason });
     } catch (err) {
       errors.push(`NLLB-200 Offline: ${err.message}`);
       onLog?.('warn', `[Translate] NLLB-200 offline fallback failed (${err.message}). Falling back to MyMemory...`);
@@ -2162,7 +2332,7 @@ async function translateWithAutoFallback(lines, settings = {}, onLog, onKeyStatu
 
   try {
     const res = await translateWithMyMemory(preparedLines, onLog);
-    return finalizeTranslatedResult({ ...res, fallbackReason }, onLog);
+    return finish({ ...res, fallbackReason });
   } catch (err) {
     errors.push(`MyMemory Online: ${err.message}`);
     onLog?.('error', `[Translate] MyMemory fallback failed: ${err.message}`);

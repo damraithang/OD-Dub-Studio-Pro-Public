@@ -18,7 +18,8 @@ import {
   Zap,
   Clock,
   Timer,
-  Layers
+  Layers,
+  Image as ImageIcon
 } from 'lucide-react';
 import { formatDuration, formatTimerDuration } from '../../utils/studioUtils';
 import VideoQueueTable from './VideoQueueTable';
@@ -136,7 +137,8 @@ export default function TranscriptWorkspace({
   onAddCue,
   onUpdateCue,
   onDeleteCue,
-  onSeekVideo
+  onSeekVideo,
+  onOpenImageTranslator
 }) {
   const [isDragging, setIsDragging] = useState(false);
   const [activeTab, setActiveTab] = useState('queue');
@@ -345,6 +347,18 @@ export default function TranscriptWorkspace({
             )}
             <span>{isOfflineMode ? 'Offline 100%' : 'Auto/Online'}</span>
           </button>
+
+          {onOpenImageTranslator && (
+            <button
+              type="button"
+              onClick={onOpenImageTranslator}
+              title="បកប្រែរូបភាព Poster / Thumbnail ពីអក្សរដើមទៅអក្សរខ្មែរ"
+              className="v30-lift inline-flex items-center gap-1.5 rounded-xl bg-[#BF5AF2]/16 hover:bg-[#BF5AF2]/26 border border-[#BF5AF2]/45 hover:border-[#BF5AF2]/65 px-2.5 py-1.5 text-[11.5px] font-semibold text-[#efd9ff] shadow-[0_6px_16px_rgba(191,90,242,0.18),inset_0_1px_0_rgba(255,255,255,0.16)] whitespace-nowrap khmer-safe"
+            >
+              <ImageIcon className="w-3.5 h-3.5 text-[#d4a5ff] shrink-0" />
+              <span>បកប្រែរូបភាព</span>
+            </button>
+          )}
         </div>
 
         {(selectedVideo || hasDubbedAudio) && (

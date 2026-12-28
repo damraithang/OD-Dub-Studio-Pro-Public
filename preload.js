@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('odApi', {
   ingestPaths: (paths, activeVideoIds = []) => ipcRenderer.invoke('media:ingest-paths', { paths, activeVideoIds }),
   ensurePreviewProxy: (videoId) => ipcRenderer.invoke('media:ensure-proxy', videoId),
   openImageDialog: (title) => ipcRenderer.invoke('dialog:open-image', title),
+  openImagesDialog: (title) => ipcRenderer.invoke('dialog:open-images', title),
+  selectImageOutputDir: (defaultDir) => ipcRenderer.invoke('dialog:select-image-output-dir', defaultDir),
   openSubtitleDialog: () => ipcRenderer.invoke('dialog:open-subtitle'),
   selectExportDir: () => ipcRenderer.invoke('dialog:select-export-dir'),
 
@@ -32,6 +34,7 @@ contextBridge.exposeInMainWorld('odApi', {
   translateSubtitles: (lines, video = null) => ipcRenderer.invoke('ai:translate-subtitles', { lines, video }),
   translateWithGemini: (lines, video = null) => ipcRenderer.invoke('ai:translate-gemini', { lines, video }),
   translateWithGeminiRouter: (lines, video = null) => ipcRenderer.invoke('ai:translate-gemini-router', { lines, video }),
+  translateImage: (payload) => ipcRenderer.invoke('ai:translate-image', payload),
   getGeminiRouterStatus: () => ipcRenderer.invoke('gemini-router:status'),
   startGeminiRouter: () => ipcRenderer.invoke('gemini-router:start'),
   stopGeminiRouter: () => ipcRenderer.invoke('gemini-router:stop'),

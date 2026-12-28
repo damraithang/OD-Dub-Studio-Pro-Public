@@ -112,6 +112,7 @@ const {
   setupLocalNllbModel
 } = require('./electron/translator');
 const { GeminiRouterManager } = require('./electron/geminiRouterManager');
+const { translateImageToKhmer } = require('./electron/imageTranslator');
 const { resolveGroqKeys, fetchAvailableGroqChatModels } = require('./electron/groqClient');
 const { buildFFmpegExportCommand } = require('./electron/ffmpegBuilder');
 const {
@@ -707,6 +708,30 @@ function registerIpcHandlers() {
     };
   });
 
+  handleIpc('dialog:open-images', async (_event, title = 'ជ្រើសរើសរូបភាពសម្រាប់បកប្រែ') => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title,
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+    return res.filePaths.map((filePath) => ({
+      filePath,
+      name: path.basename(filePath),
+      mediaUrl: `media://image?path=${encodeURIComponent(filePath)}`
+    }));
+  });
+
+  handleIpc('dialog:select-image-output-dir', async (_event, defaultDir = '') => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'ជ្រើសរើស Folder រក្សាទុករូបភាពបកប្រែរួច',
+      ...(defaultDir && fs.existsSync(defaultDir) ? { defaultPath: defaultDir } : {}),
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0];
+  });
+
   handleIpc('dialog:open-subtitle', async () => {
     const res = await dialog.showOpenDialog(mainWindow, {
       title: 'Open Subtitle File (.srt / .vtt)',
@@ -851,6 +876,19 @@ function registerIpcHandlers() {
         }
       }
     );
+  });
+
+  handleIpc('ai:translate-image', async (_event, payload = {}) => {
+    const settings = storage.loadSettings();
+    return translateImageToKhmer({
+      imagePath: payload?.imagePath,
+      outputDir: payload?.outputDir || '',
+      outputFilename: payload?.outputFilename || '',
+      customKhmerText: payload?.customKhmerText || '',
+      settings,
+      geminiRouterManager,
+      onLog: sendLog
+    });
   });
 
   handleIpc('gemini-router:status', async () => {

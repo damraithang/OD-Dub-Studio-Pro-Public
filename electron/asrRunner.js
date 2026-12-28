@@ -291,11 +291,14 @@ const WHISPER_HALLUCINATION_PATTERNS = [
   /请完整转录每一句/,
   /保留标点符号/,
   /以下是中文短剧/,
-  /请不吝点赞|請不吝點讚|点赞\s*订阅|點讚\s*訂閱/,
+  /优优独播剧场|優優獨播劇場|优酷独播剧场|優酷獨播劇場/,
+  /yoyo\s*television\s*series|television\s*series\s*exclusive/i,
+  /^(?:(?:yo\s*)?yo\s*televis\w*|ion\s*series|exclusive|television\s*series)$/i,
+  /请不吝点赞|請不吝點讚|不吝点赞|不吝點讚|点赞\s*订阅|點讚\s*訂閱/,
   /转发\s*打赏|轉發\s*打賞|打赏支持|打賞支持/,
   /明镜与点点|明鏡與點點/,
-  /字幕由.*(?:提供|制作|製作)|字幕志愿者|字幕志願者/,
-  /感谢收看|感謝收看|谢谢观看|謝謝觀看|欢迎订阅|歡迎訂閱|订阅我的频道|訂閱我的頻道/,
+  /字幕由.*(?:提供|制作|製作)|字幕志愿者|字幕志願者|(?:^|\s)(?:中文字幕|双语字幕|雙語字幕|字幕组|字幕組|后期制作|後期製作)(?:\s|$)/,
+  /感谢(?:您的|大家)?观看|感謝(?:您的|大家)?觀看|谢谢(?:大家)?观看|謝謝(?:大家)?觀看|欢迎订阅|歡迎訂閱|订阅我的频道|訂閱我的頻道|记得订阅|記得訂閱|点个关注|點個關注/,
   /amara\.org|subtitles\s+by/i
 ];
 
@@ -1101,13 +1104,18 @@ async function runLocalFunAsr({
   }
 
   const parsed = JSON.parse(fs.readFileSync(outJson, 'utf8'));
-  const cues = (parsed.cues || []).map((cue, idx) => ({
-    id: `asr_${Date.now()}_${idx}`,
-    start: Number(cue.start) || 0,
-    end: Number(cue.end) || (Number(cue.start) || 0) + 1.5,
-    text: String(cue.text || '').trim(),
-    kmText: ''
-  }));
+  const cues = (parsed.cues || [])
+    .filter((cue) => {
+      const txt = String(cue?.text || '').trim();
+      return txt && !isWhisperHallucinationText(txt);
+    })
+    .map((cue, idx) => ({
+      id: `asr_${Date.now()}_${idx}`,
+      start: Number(cue.start) || 0,
+      end: Number(cue.end) || (Number(cue.start) || 0) + 1.5,
+      text: String(cue.text || '').trim(),
+      kmText: ''
+    }));
 
   onLog?.('success', `[Transcript] Model "${modelId}" generated ${cues.length} subtitle cues (device: ${parsed.device}).`);
   return {
