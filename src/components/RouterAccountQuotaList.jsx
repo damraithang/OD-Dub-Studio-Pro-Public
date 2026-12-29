@@ -25,6 +25,7 @@ export function computeRouterQuotaSummary(accounts = []) {
   let totalWeeklyCap = 0;
   let quotaKnownAccounts = 0;
   let depletedAccounts = 0;
+  let pausedAccounts = 0;
   let totalServedToday = 0;
   let totalServedSession = 0;
   let totalInFlight = 0;
@@ -35,6 +36,7 @@ export function computeRouterQuotaSummary(accounts = []) {
     totalServedSession += Number(acc?.served) || 0;
     totalInFlight += Number(acc?.in_flight) || 0;
     if (acc?.quota_depleted) depletedAccounts += 1;
+    if (acc?.paused && !acc?.quota_depleted) pausedAccounts += 1;
 
     const q = acc?.quota;
     if (!q || typeof q !== 'object') continue;
@@ -62,6 +64,7 @@ export function computeRouterQuotaSummary(accounts = []) {
   return {
     quotaKnownAccounts,
     depletedAccounts,
+    pausedAccounts,
     totalFiveHourlyRemaining,
     totalFiveHourlyCap,
     fiveHourlyRemainingPct,
@@ -167,6 +170,11 @@ export function RouterQuotaSummaryBar({
             Req ថ្ងៃនេះ: <strong className="text-[#64D2FF] font-mono">{summary.totalServedToday}</strong>
             <span className="text-white/45 font-mono"> (Session: {summary.totalServedSession})</span>
           </span>
+          {summary.pausedAccounts > 0 && (
+            <span className="text-amber-300 font-semibold khmer-safe">
+              ផ្អាក: {summary.pausedAccounts}
+            </span>
+          )}
           {summary.depletedAccounts > 0 && (
             <span className="text-rose-300 font-semibold khmer-safe">
               អស់ Quota: {summary.depletedAccounts}
@@ -265,9 +273,22 @@ export default function RouterAccountQuotaList({
         const errorsToday = Number(acc?.errors_today) || 0;
         const tokensToday = Number(acc?.tokens_today) || 0;
         const isDepleted = Boolean(acc?.quota_depleted);
-
         const fhPct = typeof fh?.remaining_pct === 'number' ? fh.remaining_pct : null;
         const wkPct = typeof wk?.remaining_pct === 'number' ? wk.remaining_pct : null;
+        const isLowQuotaClient =
+          (fhPct !== null && fhPct <= 30) || (wkPct !== null && wkPct <= 30);
+        const pauseReason = typeof acc?.pause_reason === 'string'
+          ? acc.pause_reason
+          : isDepleted
+            ? 'quota_depleted'
+            : isLowQuotaClient && (errorsToday > 0 || hasActionableErr)
+              ? 'low_quota_error'
+              : isLowQuotaClient
+                ? 'low_quota'
+                : hasActionableErr
+                  ? 'error'
+                  : '';
+        const isPaused = Boolean(acc?.paused || pauseReason);
 
         return (
           <div
@@ -275,13 +296,15 @@ export default function RouterAccountQuotaList({
             className={[
               'flex flex-col gap-1.5 rounded-xl border transition-colors',
               compact ? 'px-2.5 py-2' : 'px-3 py-2',
-              hasActionableErr || isDepleted
+              hasActionableErr || isDepleted || pauseReason === 'low_quota_error'
                 ? 'border-[#FF453A]/55 bg-[#FF453A]/10'
-                : inFlight > 0
-                  ? 'border-[#0A84FF]/65 bg-[#0A84FF]/12'
-                  : acc.ready
-                    ? 'border-[#5E5CE6]/40 bg-[#5E5CE6]/[0.09]'
-                    : 'border-white/[0.09] bg-[#141417]'
+                : pauseReason === 'low_quota'
+                  ? 'border-amber-500/50 bg-amber-500/[0.08]'
+                  : inFlight > 0
+                    ? 'border-[#0A84FF]/65 bg-[#0A84FF]/12'
+                    : acc.ready
+                      ? 'border-[#5E5CE6]/40 bg-[#5E5CE6]/[0.09]'
+                      : 'border-white/[0.09] bg-[#141417]'
             ].join(' ')}
           >
             {/* Header Row */}
@@ -289,13 +312,15 @@ export default function RouterAccountQuotaList({
               <div className="flex items-center gap-1.5 min-w-0">
                 <Globe
                   className={`w-3.5 h-3.5 shrink-0 ${
-                    hasActionableErr || isDepleted
+                    hasActionableErr || isDepleted || pauseReason === 'low_quota_error'
                       ? 'text-rose-400'
-                      : inFlight > 0
-                        ? 'text-[#64D2FF] animate-pulse'
-                        : acc.ready
-                          ? 'text-indigo-300'
-                          : 'text-slate-500'
+                      : pauseReason === 'low_quota'
+                        ? 'text-amber-300'
+                        : inFlight > 0
+                          ? 'text-[#64D2FF] animate-pulse'
+                          : acc.ready
+                            ? 'text-indigo-300'
+                            : 'text-slate-500'
                   }`}
                 />
                 <span
@@ -345,10 +370,29 @@ export default function RouterAccountQuotaList({
                     <AlertTriangle className="w-3 h-3" />
                     <span>Quota 0%</span>
                   </span>
-                ) : hasActionableErr ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/45 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                ) : isPaused && pauseReason === 'low_quota_error' ? (
+                  <span
+                    title="ផ្អាកបណ្ដោះអាសន្ន៖ Quota ធ្លាក់ ≤30% និងមាន Error — ប្ដូរទៅ Gmail លើស 30% ជំនួស"
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/45 px-2 py-0.5 text-[10px] font-semibold text-rose-200 khmer-safe"
+                  >
+                    <Clock className="w-2.5 h-2.5" />
+                    <span>ផ្អាក (≤30% + Err)</span>
+                  </span>
+                ) : isPaused && pauseReason === 'low_quota' ? (
+                  <span
+                    title="ផ្អាកបណ្ដោះអាសន្ន៖ Quota ធ្លាក់ ≤30% — ប្ដូរទៅ Gmail លើស 30% ជំនួស"
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-500/45 px-2 py-0.5 text-[10px] font-semibold text-amber-200 khmer-safe"
+                  >
+                    <Clock className="w-2.5 h-2.5" />
+                    <span>ផ្អាក (≤30%)</span>
+                  </span>
+                ) : hasActionableErr || pauseReason === 'error' ? (
+                  <span
+                    title="ផ្អាកបណ្ដោះអាសន្នដោយសារ Error — ប្ដូរទៅ Gmail គ្មាន Error ជំនួស"
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/45 px-2 py-0.5 text-[10px] font-semibold text-rose-200 khmer-safe"
+                  >
                     <AlertTriangle className="w-3 h-3" />
-                    <span>{acc.ready ? 'Warning' : 'Error'}</span>
+                    <span>{acc.ready ? 'ផ្អាក (Error)' : 'Error'}</span>
                   </span>
                 ) : acc.ready ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">

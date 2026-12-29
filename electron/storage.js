@@ -3,6 +3,33 @@ const path = require('path');
 
 const { normalizeGroqChatModel, dedupeKeyList } = require('./groqClient');
 
+function normalizeOcrRegions(rawRegions) {
+  if (!Array.isArray(rawRegions)) return [];
+  const result = [];
+  for (let i = 0; i < rawRegions.length; i++) {
+    const r = rawRegions[i];
+    if (!r || typeof r !== 'object') continue;
+    const xRaw = Number(r.xPct);
+    const yRaw = Number(r.yPct);
+    const wRaw = Number(r.wPct);
+    const hRaw = Number(r.hPct);
+    if (![xRaw, yRaw, wRaw, hRaw].every(Number.isFinite)) continue;
+    const xPct = Math.max(0, Math.min(98, xRaw));
+    const yPct = Math.max(0, Math.min(98, yRaw));
+    const wPct = Math.max(2, Math.min(100 - xPct, wRaw));
+    const hPct = Math.max(2, Math.min(100 - yPct, hRaw));
+    result.push({
+      id: String(r.id || `ocr_${i + 1}`),
+      label: String(r.label || `តំបន់ ${i + 1}`),
+      xPct: Number(xPct.toFixed(2)),
+      yPct: Number(yPct.toFixed(2)),
+      wPct: Number(wPct.toFixed(2)),
+      hPct: Number(hPct.toFixed(2))
+    });
+  }
+  return result;
+}
+
 function normalizeSettingsPools(settingsObj) {
   const geminiDeduped = dedupeKeyList(settingsObj.geminiKeys, settingsObj.activeGeminiKeyIndex);
   const groqDeduped = dedupeKeyList(settingsObj.groqKeys, settingsObj.activeGroqKeyIndex);
@@ -11,7 +38,8 @@ function normalizeSettingsPools(settingsObj) {
     geminiKeys: geminiDeduped.keys,
     activeGeminiKeyIndex: geminiDeduped.activeIndex,
     groqKeys: groqDeduped.keys,
-    activeGroqKeyIndex: groqDeduped.activeIndex
+    activeGroqKeyIndex: groqDeduped.activeIndex,
+    ocrRegions: normalizeOcrRegions(settingsObj.ocrRegions)
   };
 }
 
@@ -179,7 +207,8 @@ class StudioStorage {
       geminiRouterModel: 'gemini-3-flash',
       geminiRouterPort: 8000,
       geminiRouterAutoStart: true,
-      visionHardsubVerify: true,
+      visionHardsubVerify: false,
+      ocrRegions: [],
       groqKeys: [],
       activeGroqKeyIndex: 0,
       groqModel: 'openai/gpt-oss-120b',

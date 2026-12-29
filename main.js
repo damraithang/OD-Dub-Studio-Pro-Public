@@ -113,6 +113,7 @@ const {
 } = require('./electron/translator');
 const { GeminiRouterManager } = require('./electron/geminiRouterManager');
 const { translateImageToKhmer } = require('./electron/imageTranslator');
+const { extractAndTranslateScreenText, sanitizeOcrRegions } = require('./electron/visionSubtitles');
 const { resolveGroqKeys, fetchAvailableGroqChatModels } = require('./electron/groqClient');
 const { buildFFmpegExportCommand } = require('./electron/ffmpegBuilder');
 const {
@@ -1004,6 +1005,26 @@ function registerIpcHandlers() {
   handleIpc('asr:transcribe', async (_event, { video, modelId }) => {
     const settings = storage.loadSettings();
     const readyVideo = await ensureVideoMetadata(video);
+    if (settings?.visionHardsubVerify) {
+      const safeRegions = sanitizeOcrRegions(settings?.ocrRegions);
+      if (safeRegions.length === 0) {
+        throw new Error('សូមកំណត់ទីកន្លែងអក្សរលើអេក្រង់ (OCR Region) យ៉ាងហោចណាស់ 1 តំបន់ជាមុនសិន! (មិនយកសំឡេងមកបកប្រែឡើយ)');
+      }
+      return extractAndTranslateScreenText({
+        videoPath: readyVideo.filePath,
+        regions: safeRegions,
+        appRoot: __dirname,
+        tempDir: storage.tempDir,
+        settings,
+        onLog: sendLog,
+        onGeminiKeyStatus: (keyUpdate) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('gemini:key-status', keyUpdate);
+          }
+        },
+        geminiRouterManager
+      });
+    }
     const chosenModel = modelId || settings.asrModel || 'sensevoice-fsmn-vad';
     const res = await runLocalTranscript({
       appRoot: __dirname,

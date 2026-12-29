@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  ScanText,
   Settings
 } from 'lucide-react';
 import { ASR_MODEL_OPTIONS, createDefaultProjectState } from './constants/studio';
@@ -103,6 +104,7 @@ export default function App() {
   const [currentVideoTime, setCurrentVideoTime] = useState(0);
 
   const [settings, setSettings] = useState(null);
+  const [isEditingOcrRegions, setIsEditingOcrRegions] = useState(false);
   const [geminiKeyStatuses, setGeminiKeyStatuses] = useState({});
   const [groqKeyStatuses, setGroqKeyStatuses] = useState({});
   const [geminiRouterStatus, setGeminiRouterStatus] = useState(null);
@@ -148,6 +150,7 @@ export default function App() {
   const projectsRef = useRef(projectsById);
   const settingsRef = useRef(settings);
   const subStyleSaveTimerRef = useRef(null);
+  const ocrRegionsSaveTimerRef = useRef(null);
   const fxOverlayTemplateRef = useRef(null);
   const selectedVideoIdRef = useRef(selectedVideoId);
   const selectedFolderFilterRef = useRef(selectedFolderFilter);
@@ -1152,8 +1155,18 @@ export default function App() {
 
   const handleRunTranscript = async () => {
     if (!selectedVideo || !window.odApi || isTranscribing || isIngesting) return;
+    const visionOn = Boolean(settingsRef.current?.visionHardsubVerify);
+    const curRegions = Array.isArray(settingsRef.current?.ocrRegions) ? settingsRef.current.ocrRegions : [];
+    if (visionOn && curRegions.length === 0) {
+      setIsEditingOcrRegions(true);
+      showToast(
+        'សូមគូសកំណត់ទីកន្លែងអក្សរលើអេក្រង់ (OCR Region) លើ Video Preview ជាមុនសិន! (មិនយកសំឡេងមកបកប្រែឡើយ)',
+        'warning'
+      );
+      return;
+    }
     const modelId = settings?.asrModel || 'sensevoice-fsmn-vad';
-    if (modelId.startsWith('groq-whisper-') && !hasConfiguredGroqKey) {
+    if (!visionOn && modelId.startsWith('groq-whisper-') && !hasConfiguredGroqKey) {
       showToast('សូមបញ្ចូល Groq API Key (Free) ក្នុង «កំណត់ Model» ជាមុនសិន!', 'error');
       setShowSettings(true);
       return;
@@ -1162,15 +1175,29 @@ export default function App() {
     setVideoStageState(selectedVideo.id, { transcribe: 25 }, 'processing');
     try {
       const res = await window.odApi.transcribeVideo(selectedVideo, modelId);
-      updateActiveProject((p) => ({ ...p, subtitles: res.cues || [] }));
+      const nextCues = res.cues || [];
+      updateActiveProject((p) => ({ ...p, subtitles: nextCues }));
       if (typeof res.activeGroqKeyIndex === 'number') {
         setSettings((prev) => (prev ? { ...prev, activeGroqKeyIndex: res.activeGroqKeyIndex } : prev));
       }
-      setVideoStageState(selectedVideo.id, { transcribe: 100 }, 'done-stage');
-      showToast(
-        `Transcript (${modelId}) រួចរាល់: ${(res.cues || []).length} បន្ទាត់!`,
-        'success'
-      );
+      if (res.mode === 'screen-ocr-only') {
+        const hasTranslated = nextCues.some((c) => String(c.kmText || '').trim().length > 0);
+        setVideoStageState(
+          selectedVideo.id,
+          { transcribe: 100, ...(hasTranslated ? { translate: 100 } : {}) },
+          'done-stage'
+        );
+        showToast(
+          `OCR អក្សរលើអេក្រង់ (${res.regionsUsed || curRegions.length} តំបន់ • មិនប្រើសំឡេង) រួចរាល់: ${nextCues.length} បន្ទាត់!`,
+          'success'
+        );
+      } else {
+        setVideoStageState(selectedVideo.id, { transcribe: 100 }, 'done-stage');
+        showToast(
+          `Transcript (${modelId}) រួចរាល់: ${nextCues.length} បន្ទាត់!`,
+          'success'
+        );
+      }
     } catch (err) {
       setVideoStageState(selectedVideo.id, { transcribe: 0 }, 'error');
       showToast(`Transcript error: ${err.message}`, 'error');
@@ -1587,17 +1614,35 @@ export default function App() {
     );
   };
 
+  const handleChangeOcrRegions = useCallback((nextRegions) => {
+    const safeList = Array.isArray(nextRegions) ? nextRegions : [];
+    setSettings((prev) => {
+      const updated = { ...(prev || {}), ocrRegions: safeList };
+      settingsRef.current = updated;
+      return updated;
+    });
+    if (ocrRegionsSaveTimerRef.current) clearTimeout(ocrRegionsSaveTimerRef.current);
+    ocrRegionsSaveTimerRef.current = setTimeout(() => {
+      window.odApi?.saveSettings?.({ ocrRegions: safeList }).catch(() => {});
+    }, 250);
+  }, []);
+
   const handleToggleVisionHardsubVerify = async () => {
-    const nextVal = !(settings?.visionHardsubVerify !== false);
-    setSettings((prev) => ({ ...(prev || {}), visionHardsubVerify: nextVal }));
+    const nextVal = !Boolean(settings?.visionHardsubVerify);
+    setSettings((prev) => {
+      const updated = { ...(prev || {}), visionHardsubVerify: nextVal };
+      settingsRef.current = updated;
+      return updated;
+    });
     if (window.odApi?.saveSettings) {
       const saved = await window.odApi.saveSettings({ visionHardsubVerify: nextVal });
       if (saved) setSettings(saved);
     }
+    setIsEditingOcrRegions(nextVal);
     showToast(
       nextVal
-        ? 'ON៖ ផ្ទៀងផ្ទាត់អក្សរលើអេក្រង់តាម Vision (ត្រឹមត្រូវខ្ពស់)'
-        : 'OFF៖ បិទផ្ទៀងផ្ទាត់អក្សរលើអេក្រង់ (បកប្រែលឿនជាងមុន)',
+        ? 'ON៖ យកតែអក្សរក្នុងតំបន់ OCR ដែលបានកំណត់មកបកប្រែ (មិនប្រើសំឡេង ASR ឡើយ)'
+        : 'OFF៖ បិទ OCR លើអេក្រង់ (បកប្រែតាមសំឡេង ASR ធម្មតា)',
       'info'
     );
   };
@@ -1678,6 +1723,19 @@ export default function App() {
   const handleRunPipeline = useCallback(async (videoId, { suppressToast = false, skipSelect = false, fromBatch = false } = {}) => {
     const initialVideo = videosRef.current.find((v) => v.id === videoId);
     if (!initialVideo || !window.odApi) return { ok: false, error: 'Video not found' };
+    if (settingsRef.current?.visionHardsubVerify) {
+      const curRegions = Array.isArray(settingsRef.current?.ocrRegions) ? settingsRef.current.ocrRegions : [];
+      if (curRegions.length === 0) {
+        setIsEditingOcrRegions(true);
+        if (!suppressToast || !fromBatch) {
+          showToast(
+            'បានបើក «ផ្ទៀងផ្ទាត់អក្សរលើអេក្រង់» — សូមគូសកំណត់តំបន់អក្សរ (OCR Region) លើ Video Preview ជាមុនសិន!',
+            'warning'
+          );
+        }
+        return { ok: false, cancelled: true, error: 'Missing OCR region' };
+      }
+    }
     if (!fromBatch) {
       batchCancelRef.current = false;
     }
@@ -2847,48 +2905,69 @@ export default function App() {
           )}
 
           {(() => {
-            const visionOn = settings?.visionHardsubVerify !== false;
+            const visionOn = Boolean(settings?.visionHardsubVerify);
+            const ocrCount = Array.isArray(settings?.ocrRegions) ? settings.ocrRegions.length : 0;
             return (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={visionOn}
-                onClick={handleToggleVisionHardsubVerify}
-                title={
-                  visionOn
-                    ? 'ON៖ ផ្ទៀងផ្ទាត់អក្សរលើអេក្រង់ — ចុចដើម្បីបិទ (OFF) បើរឿងគ្មានអក្សរចិនលើអេក្រង់ ដើម្បីបកប្រែលឿនជាងមុន'
-                    : 'OFF៖ បិទផ្ទៀងផ្ទាត់អក្សរលើអេក្រង់ — ចុចដើម្បីបើក (ON) ឡើងវិញ'
-                }
-                className={[
-                  'v30-lift inline-flex items-center gap-2 rounded-full border px-3 h-8 text-[11.5px] font-medium whitespace-nowrap shrink-0 khmer-safe backdrop-blur-xl',
-                  visionOn
-                    ? 'bg-[#0A84FF]/18 hover:bg-[#0A84FF]/26 border-[#0A84FF]/50 text-[#e8f4ff] shadow-[0_6px_18px_rgba(10,132,255,0.22),inset_0_1px_0_rgba(255,255,255,0.18)]'
-                    : 'bg-white/[0.075] hover:bg-white/[0.14] border-white/[0.14] text-white/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                ].join(' ')}
-              >
-                <span className="truncate">ផ្ទៀងផ្ទាត់អក្សរលើអេក្រង់</span>
-                <span
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={visionOn}
+                  onClick={handleToggleVisionHardsubVerify}
+                  title={
+                    visionOn
+                      ? 'ON៖ យកតែអក្សរក្នុងតំបន់ OCR មកបកប្រែ (មិនប្រើសំឡេង ASR) — ចុចដើម្បីបិទ (OFF)'
+                      : 'OFF៖ បកប្រែតាមសំឡេង ASR — ចុចដើម្បីបើក (ON) និងកំណត់តំបន់អក្សរលើអេក្រង់'
+                  }
                   className={[
-                    'relative inline-flex items-center w-7 h-4 rounded-full transition-colors duration-250 shrink-0 p-0.5',
-                    visionOn ? 'bg-[#0A84FF] shadow-[0_0_10px_rgba(10,132,255,0.65)]' : 'bg-white/20'
+                    'v30-lift inline-flex items-center gap-2 rounded-full border px-3 h-8 text-[11.5px] font-medium whitespace-nowrap shrink-0 khmer-safe backdrop-blur-xl',
+                    visionOn
+                      ? 'bg-[#FFD60A]/18 hover:bg-[#FFD60A]/26 border-[#FFD60A]/55 text-[#fff4b3] shadow-[0_6px_18px_rgba(255,214,10,0.18),inset_0_1px_0_rgba(255,255,255,0.18)]'
+                      : 'bg-white/[0.075] hover:bg-white/[0.14] border-white/[0.14] text-white/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
                   ].join(' ')}
                 >
+                  <span className="truncate">ផ្ទៀងផ្ទាត់អក្សរលើអេក្រង់</span>
                   <span
                     className={[
-                      'w-3 h-3 rounded-full bg-white shadow transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
-                      visionOn ? 'translate-x-3' : 'translate-x-0'
+                      'relative inline-flex items-center w-7 h-4 rounded-full transition-colors duration-250 shrink-0 p-0.5',
+                      visionOn ? 'bg-[#FFD60A] shadow-[0_0_10px_rgba(255,214,10,0.6)]' : 'bg-white/20'
                     ].join(' ')}
-                  />
-                </span>
-                <span
-                  className={[
-                    'text-[10.5px] font-bold tracking-wide uppercase',
-                    visionOn ? 'text-[#64D2FF]' : 'text-white/50'
-                  ].join(' ')}
-                >
-                  {visionOn ? 'ON' : 'OFF'}
-                </span>
-              </button>
+                  >
+                    <span
+                      className={[
+                        'w-3 h-3 rounded-full bg-white shadow transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
+                        visionOn ? 'translate-x-3' : 'translate-x-0'
+                      ].join(' ')}
+                    />
+                  </span>
+                  <span
+                    className={[
+                      'text-[10.5px] font-bold tracking-wide uppercase',
+                      visionOn ? 'text-[#FFD60A]' : 'text-white/50'
+                    ].join(' ')}
+                  >
+                    {visionOn ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                {visionOn && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingOcrRegions((prev) => !prev)}
+                    title="កំណត់ទីកន្លែងអក្សរលើអេក្រង់ (OCR Regions)"
+                    className={[
+                      'v30-lift inline-flex items-center gap-1 rounded-full border px-2.5 h-8 text-[11px] font-semibold whitespace-nowrap shrink-0 khmer-safe backdrop-blur-xl',
+                      isEditingOcrRegions
+                        ? 'bg-[#FFD60A] border-[#FFD60A] text-black shadow-[0_4px_14px_rgba(255,214,10,0.35)]'
+                        : ocrCount === 0
+                          ? 'bg-[#FF453A]/20 hover:bg-[#FF453A]/30 border-[#FF453A]/55 text-[#ffb3ae] animate-pulse'
+                          : 'bg-[#FFD60A]/15 hover:bg-[#FFD60A]/25 border-[#FFD60A]/45 text-[#ffe875]'
+                    ].join(' ')}
+                  >
+                    <ScanText className="w-3.5 h-3.5 shrink-0" />
+                    <span>តំបន់ ({ocrCount})</span>
+                  </button>
+                )}
+              </div>
             );
           })()}
 
@@ -3285,6 +3364,13 @@ export default function App() {
             seekHandlerRef={seekHandlerRef}
             isExpanded={isPreviewExpanded}
             onToggleExpand={() => setIsPreviewExpanded((prev) => !prev)}
+            ocrRegions={Array.isArray(settings?.ocrRegions) ? settings.ocrRegions : []}
+            visionOnlyMode={Boolean(settings?.visionHardsubVerify)}
+            isEditingOcrRegions={isEditingOcrRegions}
+            onChangeOcrRegions={handleChangeOcrRegions}
+            onToggleEditOcrRegions={(val) =>
+              setIsEditingOcrRegions((prev) => (typeof val === 'boolean' ? val : !prev))
+            }
           />
 
           {/* Bottom Console & System Logs Drawer */}

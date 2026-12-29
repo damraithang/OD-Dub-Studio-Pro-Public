@@ -302,7 +302,7 @@ export default function SettingsModal({
     settings?.geminiRouterAutoStart !== false
   );
   const [visionHardsubVerify, setVisionHardsubVerify] = useState(
-    settings?.visionHardsubVerify !== false
+    Boolean(settings?.visionHardsubVerify)
   );
   const [routerStatus, setRouterStatus] = useState(initialRouterStatus || null);
   const [routerLabelInput, setRouterLabelInput] = useState('');
@@ -1375,7 +1375,7 @@ export default function SettingsModal({
                   className="accent-amber-400 w-3.5 h-3.5 shrink-0"
                 />
                 <span>
-                  ផ្ទៀងផ្ទាត់អក្សរចិនលើអេក្រង់តាម Vision (Hardsub Verify • បិទដើម្បីបកប្រែលឿនជាងមុនបើវីដេអូគ្មានអក្សរចិន)
+                  យកតែអក្សរលើអេក្រង់តាមតំបន់ OCR មកបកប្រែ (ពេលបើក ON មិនយកសំឡេង ASR មកបកប្រែឡើយ)
                 </span>
               </label>
 

@@ -8,7 +8,10 @@ import {
   Mic,
   Captions,
   FolderOpen,
-  ExternalLink
+  ExternalLink,
+  ScanText,
+  Trash2,
+  Check
 } from 'lucide-react';
 import { DEFAULT_COLOR_FILTER } from '../../constants/studio';
 import StudioToolbar from './StudioToolbar';
@@ -74,7 +77,12 @@ export default function VideoPreviewPanel({
   onPreviewDecodeError,
   seekHandlerRef,
   isExpanded = false,
-  onToggleExpand
+  onToggleExpand,
+  ocrRegions = [],
+  visionOnlyMode = false,
+  isEditingOcrRegions = false,
+  onChangeOcrRegions,
+  onToggleEditOcrRegions
 }) {
   const playbackControlsRef = useRef(null);
   const [exportDirMenuOpen, setExportDirMenuOpen] = useState(false);
@@ -349,6 +357,100 @@ export default function VideoPreviewPanel({
             />
           </div>
 
+          {(isEditingOcrRegions || (visionOnlyMode && ocrRegions.length === 0)) && (
+            <div className="shrink-0 relative z-30 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FFD60A]/45 bg-[#FFD60A]/12 backdrop-blur-md px-2.5 py-1.5 text-[11px] khmer-safe">
+              <div className="flex items-center gap-1.5 min-w-0 text-[#ffe875]">
+                <ScanText className="w-3.5 h-3.5 shrink-0 text-[#FFD60A]" />
+                <span className="font-semibold whitespace-nowrap">
+                  តំបន់អក្សរ OCR ({ocrRegions.length})
+                </span>
+                <span className="text-white/70 hidden sm:inline truncate">
+                  — {ocrRegions.length === 0 ? 'អូសលើវីដេអូដើម្បីគូសប្រអប់ (មិនយកសំឡេងមកបកប្រែទេ)' : 'អូសដើម្បីប្ដូរទីតាំង / ទាញជ្រុងដើម្បីពង្រីក-បង្រួម'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 ml-auto">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeOcrRegions?.([
+                      ...ocrRegions,
+                      {
+                        id: `ocr_${Date.now()}_b`,
+                        label: `តំបន់ ${ocrRegions.length + 1}`,
+                        xPct: 8,
+                        yPct: 74,
+                        wPct: 84,
+                        hPct: 20
+                      }
+                    ])
+                  }
+                  className="rounded-lg bg-white/[0.10] hover:bg-white/[0.18] border border-white/[0.14] px-2 py-0.5 text-[10.5px] font-medium text-white transition whitespace-nowrap"
+                >
+                  + បាត
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeOcrRegions?.([
+                      ...ocrRegions,
+                      {
+                        id: `ocr_${Date.now()}_m`,
+                        label: `តំបន់ ${ocrRegions.length + 1}`,
+                        xPct: 12,
+                        yPct: 40,
+                        wPct: 76,
+                        hPct: 20
+                      }
+                    ])
+                  }
+                  className="rounded-lg bg-white/[0.10] hover:bg-white/[0.18] border border-white/[0.14] px-2 py-0.5 text-[10.5px] font-medium text-white transition whitespace-nowrap"
+                >
+                  + កណ្តាល
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeOcrRegions?.([
+                      ...ocrRegions,
+                      {
+                        id: `ocr_${Date.now()}_t`,
+                        label: `តំបន់ ${ocrRegions.length + 1}`,
+                        xPct: 10,
+                        yPct: 6,
+                        wPct: 80,
+                        hPct: 16
+                      }
+                    ])
+                  }
+                  className="rounded-lg bg-white/[0.10] hover:bg-white/[0.18] border border-white/[0.14] px-2 py-0.5 text-[10.5px] font-medium text-white transition whitespace-nowrap"
+                >
+                  + កំពូល
+                </button>
+                {ocrRegions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeOcrRegions?.([])}
+                    title="លុបតំបន់ OCR ទាំងអស់"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#FF453A]/20 hover:bg-[#FF453A]/35 border border-[#FF453A]/45 px-2 py-0.5 text-[10.5px] font-medium text-[#ff9f99] transition whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>លុប</span>
+                  </button>
+                )}
+                {isEditingOcrRegions && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleEditOcrRegions?.(false)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#FFD60A] hover:bg-[#ffdf33] px-2.5 py-0.5 text-[10.5px] font-bold text-black transition whitespace-nowrap"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>រួចរាល់</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <VideoStudio
             video={selectedVideo}
             project={activeProject}
@@ -362,6 +464,10 @@ export default function VideoPreviewPanel({
             playbackControlsRef={playbackControlsRef}
             onPlaybackMeta={setPlaybackMeta}
             onPreviewDecodeError={onPreviewDecodeError}
+            ocrRegions={ocrRegions}
+            visionOnlyMode={visionOnlyMode}
+            isEditingOcrRegions={isEditingOcrRegions}
+            onChangeOcrRegions={onChangeOcrRegions}
           />
         </div>
 

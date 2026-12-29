@@ -3,6 +3,7 @@ import { Sparkles } from 'lucide-react';
 import { ASPECT_RATIOS } from '../../constants/studio';
 import { buildCssFilterString } from '../../utils/studioUtils';
 import OverlayStage from './OverlayStage';
+import OcrRegionLayer from './OcrRegionLayer';
 
 export default function VideoStudio({
   video,
@@ -16,7 +17,11 @@ export default function VideoStudio({
   onVideoTimeUpdate,
   playbackControlsRef,
   onPlaybackMeta,
-  onPreviewDecodeError
+  onPreviewDecodeError,
+  ocrRegions = [],
+  visionOnlyMode = false,
+  isEditingOcrRegions = false,
+  onChangeOcrRegions
 }) {
   const containerRef = useRef(null);
   const stageFrameRef = useRef(null);
@@ -91,6 +96,28 @@ export default function VideoStudio({
       height: Math.floor(height)
     };
   }, [containerBounds, project.aspectRatio, video?.metaReady, video?.width, video?.height, video?.videoCodec, nativeDims]);
+
+  const videoContentRect = useMemo(() => {
+    const sw = stageSize.width || 0;
+    const sh = stageSize.height || 0;
+    if (sw <= 0 || sh <= 0) return { left: 0, top: 0, width: sw, height: sh };
+    const vw = nativeDims?.width || (video?.metaReady ? Number(video?.width) || 0 : 0);
+    const vh = nativeDims?.height || (video?.metaReady ? Number(video?.height) || 0 : 0);
+    if (vw <= 0 || vh <= 0 || project.fitMode === 'cover') {
+      return { left: 0, top: 0, width: sw, height: sh };
+    }
+    const vidRatio = vw / vh;
+    const stageRatio = sw / sh;
+    if (Math.abs(vidRatio - stageRatio) < 0.01) {
+      return { left: 0, top: 0, width: sw, height: sh };
+    }
+    if (vidRatio > stageRatio) {
+      const h = sw / vidRatio;
+      return { left: 0, top: (sh - h) / 2, width: sw, height: h };
+    }
+    const w = sh * vidRatio;
+    return { left: (sw - w) / 2, top: 0, width: w, height: sh };
+  }, [stageSize.width, stageSize.height, nativeDims, video?.metaReady, video?.width, video?.height, project.fitMode]);
 
   useEffect(() => {
     if (introRafRef.current) cancelAnimationFrame(introRafRef.current);
@@ -527,6 +554,15 @@ export default function VideoStudio({
                 onOpenContextMenu={onOpenContextMenu}
               />
             )}
+
+            {/* Screen-Only OCR Region Selector / Passive Outline */}
+            <OcrRegionLayer
+              videoRect={videoContentRect}
+              regions={ocrRegions}
+              isEditing={isEditingOcrRegions}
+              showPassiveOutline={visionOnlyMode && !isEditingOcrRegions}
+              onChangeRegions={onChangeOcrRegions}
+            />
 
             {/* Live Simulated Intro Thumbnail (0.25s default) */}
             {showVideo && introEnabled && isInIntro && (

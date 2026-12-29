@@ -27,6 +27,7 @@ const {
   generateKhmerDubForProject,
   shutdownDemucsWorkers
 } = require('./ttsRunner');
+const { extractAndTranslateScreenText, sanitizeOcrRegions } = require('./visionSubtitles');
 
 function sanitizePathSegment(raw) {
   const cleaned = String(raw || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/g, '').trim();
@@ -400,9 +401,20 @@ class PipelineRunner {
     const outputPath = buildExportVideoPath(exportDir, video.name);
 
     try {
-      this.onLog('info', `=== Starting 6-Stage AI Dub Pipeline for "${video.name}" ===`);
+      const screenTextOnlyMode = Boolean(settings?.visionHardsubVerify);
+      const safeOcrRegions = sanitizeOcrRegions(settings?.ocrRegions);
+      if (screenTextOnlyMode && safeOcrRegions.length === 0) {
+        throw new Error('បានបើក «ផ្ទៀងផ្ទាត់អក្សរលើអេក្រង់» ប៉ុន្តែមិនទាន់បានកំណត់តំបន់អក្សរ (OCR Region) ទេ! សូមគូសកំណត់តំបន់លើ Video Preview ជាមុនសិន។');
+      }
 
-      // STAGE 1: Separate / Extract base audio
+      this.onLog(
+        'info',
+        screenTextOnlyMode
+          ? `=== Starting Screen-OCR-Only AI Dub Pipeline for "${video.name}" (${safeOcrRegions.length} region(s), NO audio ASR) ===`
+          : `=== Starting 6-Stage AI Dub Pipeline for "${video.name}" ===`
+      );
+
+      // STAGE 1: Separate / Extract base audio (used only for BGM mixing on export, NOT for transcription when Screen OCR Only is ON)
       const { audioWavPath, bgmWavPath, source44kPath } = await this.runStageSeparate(video, workDir, settings, signal);
       if (signal.aborted) {
         throw new Error('Pipeline cancelled by user');
@@ -439,8 +451,8 @@ class PipelineRunner {
 
       let workingSubtitles = Array.isArray(project.subtitles) ? [...project.subtitles] : [];
 
-      // Pre-separate clean vocals BEFORE ASR when subtitles don't exist yet so loud BGM/SFX won't mask speech
-      if (workingSubtitles.length === 0 && shouldPreseparateBgm) {
+      // Pre-separate clean vocals BEFORE ASR only in audio ASR mode; Screen OCR Only mode ignores audio completely
+      if (!screenTextOnlyMode && workingSubtitles.length === 0 && shouldPreseparateBgm) {
         startBgSeparationAsync();
         if (bgTrackPromise) {
           this.onLog('info', '[Stage 2/6 Transcribe] Waiting for isolated vocals before ASR so BGM/SFX cannot drop speech...');
@@ -451,11 +463,34 @@ class PipelineRunner {
         }
       }
 
-      // STAGE 2: Transcribe (ASR model -> speech cues)
+      // STAGE 2: Screen OCR Only OR Audio ASR
       this.emitStage(video.id, 'transcribe', 20);
 
       if (workingSubtitles.length === 0) {
-        if (video.hasAudio) {
+        if (screenTextOnlyMode) {
+          this.onLog('info', `[Stage 2/6 Screen OCR Only] Extracting text strictly from ${safeOcrRegions.length} selected region(s) (audio ASR skipped)...`);
+          this.emitStage(video.id, 'transcribe', 35);
+          const ocrRes = await extractAndTranslateScreenText({
+            videoPath: video.filePath,
+            regions: safeOcrRegions,
+            appRoot: this.appRoot,
+            tempDir: this.storage.tempDir,
+            settings: this._nextRotatedSettings(settings),
+            onLog: this.onLog,
+            onGeminiKeyStatus: this.onGeminiKeyStatus,
+            geminiRouterManager: this.geminiRouterManager,
+            signal,
+            onProgress: (done, total) => {
+              const pct = 35 + Math.round((done / Math.max(1, total)) * 60);
+              this.emitStage(video.id, 'transcribe', pct);
+            }
+          });
+          if (signal.aborted) {
+            throw new Error('Pipeline cancelled by user');
+          }
+          workingSubtitles = Array.isArray(ocrRes?.cues) ? ocrRes.cues : [];
+          this.onLog('info', `[Stage 2/6 Screen OCR Only] Captured ${workingSubtitles.length} on-screen text cue(s).`);
+        } else if (video.hasAudio) {
           this.onLog('info', `[Stage 2/6 Transcribe] Running ASR model "${modelId}"...`);
           this.emitStage(video.id, 'transcribe', 35);
           const asrSettings = this._nextAsrSettings(settings);
@@ -502,27 +537,32 @@ class PipelineRunner {
         startBgSeparationAsync();
       }
 
-      // STAGE 3: Gender Detection (Acoustic vocal F0 + lexical cues; single pass shared with Translate)
+      // STAGE 3: Gender Detection (skip audio vocal F0 scan when Screen OCR Only mode is ON)
       this.emitStage(video.id, 'gender', 25);
-      if (bgTrackPromise) {
-        this.onLog('info', '[Stage 3/6 Gender] Waiting for isolated vocals before acoustic gender & echo analysis...');
-        await bgTrackPromise;
+      let detectedGenders = workingSubtitles.map((cue) => ({ gender: normalizeSpeakerGender(cue.speakerGender) || 'Unknown', echoPct: 0 }));
+      if (screenTextOnlyMode) {
+        this.onLog('info', '[Stage 3/6 Gender] Screen OCR Only mode — keeping visual/text speaker gender (no audio analysis).');
+      } else {
+        if (bgTrackPromise) {
+          this.onLog('info', '[Stage 3/6 Gender] Waiting for isolated vocals before acoustic gender & echo analysis...');
+          await bgTrackPromise;
+          if (signal.aborted) {
+            throw new Error('Pipeline cancelled by user');
+          }
+        }
+        detectedGenders = await detectAudioGendersForCues(
+          workingSubtitles,
+          { video, appRoot: this.appRoot, tempDir: this.storage.tempDir },
+          this.onLog
+        );
         if (signal.aborted) {
           throw new Error('Pipeline cancelled by user');
         }
       }
-      const detectedGenders = await detectAudioGendersForCues(
-        workingSubtitles,
-        { video, appRoot: this.appRoot, tempDir: this.storage.tempDir },
-        this.onLog
-      );
-      if (signal.aborted) {
-        throw new Error('Pipeline cancelled by user');
-      }
       workingSubtitles = workingSubtitles.map((cue, idx) => {
         const lockedGender = cue._genderLocked ? normalizeSpeakerGender(cue.speakerGender) : '';
         const existingGender = cue.speakerGender && cue.speakerGender !== 'Unknown' ? cue.speakerGender : '';
-        const autoEcho = settings?.autoDetectEcho === true ? (Number(detectedGenders[idx]?.echoPct) || 0) : 0;
+        const autoEcho = !screenTextOnlyMode && settings?.autoDetectEcho === true ? (Number(detectedGenders[idx]?.echoPct) || 0) : 0;
         const resolvedEcho = cue._echoLocked ? (Number(cue.echoPct) || 0) : autoEcho;
         return {
           ...cue,
@@ -545,7 +585,7 @@ class PipelineRunner {
 
       if (allAlreadyTranslated) {
         this.onLog('info', `[Stage 4/6 Translate] Reusing ${workingSubtitles.length} already-translated Khmer subtitle lines.`);
-        if (workingSubtitles.some((cue) => !cue._genderLocked && !shouldSkipCueTranslation(cue.text))) {
+        if (!screenTextOnlyMode && workingSubtitles.some((cue) => !cue._genderLocked && !shouldSkipCueTranslation(cue.text))) {
           workingSubtitles = await refineSpeakerGendersWithAi(
             workingSubtitles,
             this._nextRotatedSettings(settings),
@@ -562,8 +602,10 @@ class PipelineRunner {
             }
           );
         }
-      } else {
-        const rotatedTranslateSettings = this._nextRotatedSettings(settings);
+      } else if (workingSubtitles.length > 0) {
+        const rotatedTranslateSettings = this._nextRotatedSettings(
+          screenTextOnlyMode ? { ...settings, visionHardsubVerify: false } : settings
+        );
         workingSubtitles = await translateLinesCnToKm(
           workingSubtitles,
           rotatedTranslateSettings,

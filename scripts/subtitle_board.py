@@ -68,39 +68,83 @@ def _extract_frames_pyav(video_path, timestamps_sec, crop_rect_fn):
 
             frame_w = int(chosen_frame.width)
             frame_h = int(chosen_frame.height)
-            crop_box, target_w = crop_rect_fn(frame_w, frame_h)
-            x0 = max(0, min(frame_w - 1, int(crop_box[0])))
-            y0 = max(0, min(frame_h - 1, int(crop_box[1])))
-            x1 = max(x0 + 1, min(frame_w, int(crop_box[2])))
-            y1 = max(y0 + 1, min(frame_h, int(crop_box[3])))
+            crop_boxes, target_w = crop_rect_fn(frame_w, frame_h)
             rgb_arr = chosen_frame.to_ndarray(format="rgb24")
-            strip = Image.fromarray(rgb_arr[y0:y1, x0:x1], mode="RGB")
-            if strip.width != target_w and strip.width > 0:
-                new_h = max(24, int(round(strip.height * (target_w / float(strip.width)))))
-                strip = strip.resize((target_w, new_h), Image.Resampling.BILINEAR)
+            parts = []
+            for crop_box in crop_boxes:
+                x0 = max(0, min(frame_w - 1, int(crop_box[0])))
+                y0 = max(0, min(frame_h - 1, int(crop_box[1])))
+                x1 = max(x0 + 1, min(frame_w, int(crop_box[2])))
+                y1 = max(y0 + 1, min(frame_h, int(crop_box[3])))
+                part = Image.fromarray(rgb_arr[y0:y1, x0:x1], mode="RGB")
+                if part.width != target_w and part.width > 0:
+                    new_h = max(24, int(round(part.height * (target_w / float(part.width)))))
+                    part = part.resize((target_w, new_h), Image.Resampling.BILINEAR)
+                parts.append(part)
+            if not parts:
+                continue
+            if len(parts) == 1:
+                strip = parts[0]
+            else:
+                total_h = sum(p.height for p in parts) + (len(parts) - 1) * 4
+                strip = Image.new("RGB", (target_w, total_h), (12, 14, 20))
+                cy = 0
+                for p in parts:
+                    strip.paste(p, (0, cy))
+                    cy += p.height + 4
             last_img = strip
             results[target_sec] = strip.copy()
 
     return results
 
 
-def _crop_rect_for_size(width, height):
-    if width >= height:
-        # Landscape drama: bottom subtitle band (74%..98%)
-        y0 = int(height * 0.74)
-        y1 = int(height * 0.98)
-        target_w = 880
-    else:
-        # Vertical 9:16 drama: lower-middle subtitle band (64%..92%)
-        y0 = int(height * 0.64)
-        y1 = int(height * 0.92)
-        target_w = 720
-    y0 = max(0, min(height - 20, y0))
-    y1 = max(y0 + 20, min(height, y1))
-    return (0, y0, width, y1), target_w
+def _clamp_regions(raw_regions):
+    cleaned = []
+    for reg in raw_regions or []:
+        if not isinstance(reg, dict):
+            continue
+        try:
+            x = max(0.0, min(98.0, float(reg.get("xPct", 0))))
+            y = max(0.0, min(98.0, float(reg.get("yPct", 0))))
+            w = max(2.0, min(100.0 - x, float(reg.get("wPct", 0))))
+            h = max(2.0, min(100.0 - y, float(reg.get("hPct", 0))))
+        except (TypeError, ValueError):
+            continue
+        cleaned.append((x, y, w, h))
+    return cleaned
 
 
-def build_storyboards(video_path, batches, out_dir):
+def _make_crop_rect_fn(regions):
+    if regions:
+        def _crop_regions(width, height):
+            target_w = 880 if width >= height else 720
+            boxes = []
+            for x_pct, y_pct, w_pct, h_pct in regions:
+                x0 = max(0, min(width - 2, int(round((x_pct / 100.0) * width))))
+                y0 = max(0, min(height - 2, int(round((y_pct / 100.0) * height))))
+                x1 = max(x0 + 2, min(width, int(round(((x_pct + w_pct) / 100.0) * width))))
+                y1 = max(y0 + 2, min(height, int(round(((y_pct + h_pct) / 100.0) * height))))
+                boxes.append((x0, y0, x1, y1))
+            return boxes, target_w
+        return _crop_regions
+
+    def _crop_default(width, height):
+        if width >= height:
+            y0 = int(height * 0.74)
+            y1 = int(height * 0.98)
+            target_w = 880
+        else:
+            y0 = int(height * 0.64)
+            y1 = int(height * 0.92)
+            target_w = 720
+        y0 = max(0, min(height - 20, y0))
+        y1 = max(y0 + 20, min(height, y1))
+        return [(0, y0, width, y1)], target_w
+
+    return _crop_default
+
+
+def build_storyboards(video_path, batches, out_dir, raw_regions=None):
     from PIL import Image, ImageDraw
 
     os.makedirs(out_dir, exist_ok=True)
@@ -110,7 +154,8 @@ def build_storyboards(video_path, batches, out_dir):
             mid = round((float(cue.get("start", 0)) + float(cue.get("end", 0))) / 2.0, 2)
             all_ts.append(max(0.0, mid))
 
-    frames_by_ts = _extract_frames_pyav(video_path, all_ts, _crop_rect_for_size)
+    regions = _clamp_regions(raw_regions)
+    frames_by_ts = _extract_frames_pyav(video_path, all_ts, _make_crop_rect_fn(regions))
     if not frames_by_ts:
         return []
 
@@ -170,6 +215,7 @@ def main():
     parser.add_argument("--video", required=True, help="Source video file path")
     parser.add_argument("--in", dest="in_json", required=True, help="Input batches JSON")
     parser.add_argument("--out-dir", required=True, help="Output directory for storyboard JPEGs")
+    parser.add_argument("--regions", dest="regions_json", default="", help="Optional JSON file containing user-defined ocrRegions")
     args = parser.parse_args()
 
     if not os.path.exists(args.video):
@@ -177,7 +223,11 @@ def main():
 
     payload = json.loads(Path(args.in_json).read_text(encoding="utf-8"))
     batches = payload.get("batches", [])
-    boards = build_storyboards(args.video, batches, args.out_dir)
+    raw_regions = None
+    if args.regions_json and os.path.exists(args.regions_json):
+        r_data = json.loads(Path(args.regions_json).read_text(encoding="utf-8"))
+        raw_regions = r_data.get("regions", r_data) if isinstance(r_data, dict) else r_data
+    boards = build_storyboards(args.video, batches, args.out_dir, raw_regions=raw_regions)
     print(json.dumps({"ok": True, "boards": boards}, ensure_ascii=False))
 
 

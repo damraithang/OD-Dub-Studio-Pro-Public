@@ -97,6 +97,9 @@ def get_usage_stats_file() -> Path:
     return ACCOUNTS_FILE.parent / "gemini_usage_stats.json"
 
 
+LOW_QUOTA_PAUSE_PCT = 30.0
+
+
 def _local_date_key() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
@@ -936,6 +939,43 @@ class AccountNode:
                 return True
         return False
 
+    def is_low_quota(self, now: Optional[float] = None, threshold_pct: float = LOW_QUOTA_PAUSE_PCT) -> bool:
+        if not isinstance(self.quota, dict):
+            return False
+        ts = now if now is not None else time.time()
+        for key in ("five_hourly", "weekly"):
+            p = self.quota.get(key)
+            if not isinstance(p, dict):
+                continue
+            pct = p.get("remaining_pct")
+            rst_ts = float(p.get("refreshes_at_ts") or 0.0)
+            if isinstance(pct, (int, float)) and pct <= threshold_pct and (rst_ts <= 0 or ts < rst_ts):
+                return True
+        return False
+
+    def has_active_error(self) -> bool:
+        return bool(self.consecutive_errors > 0 or self.last_error)
+
+    def has_any_error(self) -> bool:
+        self._roll_daily_stats_if_needed()
+        return bool(self.has_active_error() or self.errors_today > 0)
+
+    def pause_reason(self, now: Optional[float] = None) -> str:
+        ts = now if now is not None else time.time()
+        if self.is_quota_depleted(ts):
+            return "quota_depleted"
+        low = self.is_low_quota(ts)
+        if low and self.has_any_error():
+            return "low_quota_error"
+        if low:
+            return "low_quota"
+        if self.has_active_error():
+            return "error"
+        return ""
+
+    def is_paused(self, now: Optional[float] = None) -> bool:
+        return bool(self.pause_reason(now))
+
     def routing_rank(self, now: Optional[float] = None, prefer_trusted: bool = False) -> Tuple[Any, ...]:
         ts = now if now is not None else time.time()
         self._roll_daily_stats_if_needed()
@@ -950,8 +990,10 @@ class AccountNode:
             if isinstance(fh, dict) and isinstance(fh.get("remaining_credits"), (int, float))
             else 600.0
         )
-        # Never poison accounts permanently via historical error_count.
-        # Single transient glitches recover right after cooldown; only repeated active failures back off.
+        depleted = self.is_quota_depleted(ts)
+        low_quota = self.is_low_quota(ts)
+        active_err = self.has_active_error()
+        any_err = self.has_any_error()
         if self.consecutive_errors <= 0:
             active_err_penalty = 0
         elif self.consecutive_errors == 1:
@@ -962,7 +1004,11 @@ class AccountNode:
         low_quota_bias = max(0, int((75.0 - fh_rem_pct) // 15.0))
         effective_load = self.served_today + active_err_penalty + low_quota_bias
         return (
-            1 if self.is_quota_depleted(ts) else 0,
+            1 if depleted else 0,
+            1 if (low_quota and any_err) else 0,
+            1 if low_quota else 0,
+            1 if active_err else 0,
+            1 if self.errors_today > 0 else 0,
             0 if (not prefer_trusted or self.is_trusted) else 1,
             self.in_flight,
             effective_load,
@@ -974,6 +1020,7 @@ class AccountNode:
     def to_status_dict(self, now: Optional[float] = None) -> Dict[str, Any]:
         ts = now if now is not None else time.time()
         self._roll_daily_stats_if_needed()
+        p_reason = self.pause_reason(ts)
         return {
             "email": self.email,
             "ready": self.ready,
@@ -991,6 +1038,10 @@ class AccountNode:
             "quota": self.quota,
             "quota_error": self.quota_error,
             "quota_depleted": self.is_quota_depleted(ts),
+            "low_quota": self.is_low_quota(ts),
+            "paused": bool(p_reason),
+            "pause_reason": p_reason,
+            "low_quota_threshold": LOW_QUOTA_PAUSE_PCT,
             "last_error": self.last_error,
             "last_error_at": self.last_error_at,
             "error_count": self.error_count,

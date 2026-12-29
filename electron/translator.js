@@ -65,10 +65,10 @@ const SYSTEM_TRANSLATION_PROMPT =
   'Return ONLY valid JSON: an array of objects [{"i": number, "gender": "Male"|"Female", "km": string}] (or {"items": [...]}) matching every input index.';
 
 const VISION_HARDSUB_ADDENDUM =
-  ' VISION HARDSUB VERIFICATION: Attached is a storyboard image with cropped bottom subtitle strips labeled [0]..[N-1] matching input cue index "i". ' +
-  'When Chinese hardsub text is visible in strip [i], use it alongside the ASR "text" to fix ASR homophone/character errors (such as 陈俊->陈郡, 狼牙->琅琊, 江宁紫牙->江宁府衙, 你还敢->你安敢) and speaker identity from visual characters. ' +
-  'CRITICAL ALIGNMENT RULE: Do NOT duplicate a full screen subtitle across two adjacent indices—keep each "km" strictly aligned to the exact phrase belonging to index "i" (only correcting misheard characters/names). ' +
-  'Include corrected Chinese source in "zh" when applicable: [{"i": number, "zh": string, "gender": "Male"|"Female", "km": string}].';
+  ' VISION HARDSUB VERIFICATION: Attached is a storyboard image with cropped strips strictly from user-selected screen regions labeled [0]..[N-1] matching input cue index "i". ' +
+  'When text is visible in strip [i], use it alongside "text" to fix character/homophone errors and speaker identity from visual context. ' +
+  'CRITICAL ALIGNMENT RULE: Do NOT duplicate a full screen subtitle across two adjacent indices—keep each "km" strictly aligned to index "i". ' +
+  'Include corrected source text in "zh" when applicable: [{"i": number, "zh": string, "gender": "Male"|"Female", "km": string}].';
 
 const SPEAKER_CLASSIFY_PROMPT =
   'You are an expert Chinese drama & donghua dialogue analyst. Identify the TRUE speaker gender ("Male" or "Female") for EVERY subtitle line index. ' +
@@ -499,7 +499,12 @@ async function runBatchesConcurrently(items, batchSize, concurrency, onProgress,
 
 async function maybePrepareVisionBoards({ chunks, lines, settings = {}, runtimeCtx = {}, onLog = null }) {
   const noop = { boardMap: new Map(), cleanup: () => {} };
-  if (runtimeCtx.genderOnly || settings?.visionHardsubVerify === false) {
+  if (runtimeCtx.genderOnly || !settings?.visionHardsubVerify) {
+    return noop;
+  }
+  const ocrRegions = Array.isArray(settings?.ocrRegions) ? settings.ocrRegions : [];
+  if (ocrRegions.length === 0) {
+    onLog?.('info', '[Vision OCR] Skipping storyboard verification because no OCR region is selected.');
     return noop;
   }
   const videoPath = runtimeCtx.video?.filePath;
@@ -516,6 +521,8 @@ async function maybePrepareVisionBoards({ chunks, lines, settings = {}, runtimeC
     chunks,
     appRoot,
     tempDir,
+    regions: ocrRegions,
+    requireRegions: true,
     onLog,
     signal: runtimeCtx.signal || null
   });
