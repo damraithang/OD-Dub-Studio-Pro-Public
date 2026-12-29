@@ -17,4 +17,4 @@ soundfile==0.14.0
 torch==2.5.1
 torchaudio==2.5.1
 transformers==4.48.3
-uvicorn==0.54.0
+uvicorn==0.58.0
