@@ -1,7 +1,7 @@
 # OD Dub Studio Pro — Python Runtime Dependencies for Dependabot, Snyk & pip-audit
 # Note: Local .venv uses CUDA 12.1 wheels for torch/torchaudio (2.5.1+cu121).
 # Base versions below allow PyPI/CVE scanners (Dependabot, Snyk, pip-audit) to resolve cleanly.
-av==17.1.0
+av==19.1.0
 ctranslate2==4.8.1
 demucs==4.1.0
 edge-tts==7.4.2
