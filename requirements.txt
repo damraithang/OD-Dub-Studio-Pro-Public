@@ -9,7 +9,7 @@ fastapi==0.162.5
 funasr==1.4.29
 gemini-webapi==2.0.0
 huggingface-hub==0.36.2
-numpy==2.2.6
+numpy==2.5.5
 playwright==1.65.3
 pydantic==2.12.5
 requests==2.33.1
