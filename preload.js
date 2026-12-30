@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('odApi', {
   translateWithGemini: (lines, video = null) => ipcRenderer.invoke('ai:translate-gemini', { lines, video }),
   translateWithGeminiRouter: (lines, video = null) => ipcRenderer.invoke('ai:translate-gemini-router', { lines, video }),
   translateImage: (payload) => ipcRenderer.invoke('ai:translate-image', payload),
+  resizeImage: (payload) => ipcRenderer.invoke('ai:resize-image', payload),
   getGeminiRouterStatus: () => ipcRenderer.invoke('gemini-router:status'),
   startGeminiRouter: () => ipcRenderer.invoke('gemini-router:start'),
   stopGeminiRouter: () => ipcRenderer.invoke('gemini-router:stop'),

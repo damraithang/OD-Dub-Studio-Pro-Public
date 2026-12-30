@@ -36,7 +36,7 @@ export function computeRouterQuotaSummary(accounts = []) {
     totalServedSession += Number(acc?.served) || 0;
     totalInFlight += Number(acc?.in_flight) || 0;
     if (acc?.quota_depleted) depletedAccounts += 1;
-    if (acc?.paused && !acc?.quota_depleted) pausedAccounts += 1;
+    if (acc?.ready && acc?.paused && !acc?.quota_depleted) pausedAccounts += 1;
 
     const q = acc?.quota;
     if (!q || typeof q !== 'object') continue;
@@ -360,7 +360,15 @@ export default function RouterAccountQuotaList({
                   </span>
                 )}
 
-                {acc.cooldown_remaining > 0 ? (
+                {!acc.ready && !acc.initializing && routerStatus?.running ? (
+                  <span
+                    title={effectiveErr || 'Google session offline or expired — click Re-login'}
+                    className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/45 px-2 py-0.5 text-[10px] font-semibold text-rose-200"
+                  >
+                    <AlertTriangle className="w-3 h-3" />
+                    <span>{/expired|auth|login/i.test(effectiveErr) ? 'Auth Expired' : 'Offline'}</span>
+                  </span>
+                ) : acc.cooldown_remaining > 0 ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                     <Clock className="w-2.5 h-2.5" />
                     <span>Cooldown {acc.cooldown_remaining}s</span>

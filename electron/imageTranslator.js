@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { resolvePythonExecutable, runCommandWithLogs } = require('./asrRunner');
 
 function sanitizeFilenamePart(name, fallback = 'translated_image') {
   const cleaned = String(name || '')
@@ -28,11 +29,34 @@ function resolveUniqueOutputPath(outDir, stem, ext, sourcePath = '') {
   return cand;
 }
 
+async function applyThumbnailPreset(filePath, outputSize, onLog = null) {
+  const preset = String(outputSize || 'fb_reels_1080x1920').trim().toLowerCase();
+  if (!preset || preset === 'original') return { width: 0, height: 0, preset: 'original' };
+  const appRoot = path.resolve(__dirname, '..');
+  const scriptPath = path.join(appRoot, 'scripts', 'resize_thumbnail.py');
+  if (!fs.existsSync(scriptPath)) return { width: 0, height: 0, preset };
+  try {
+    const pyExe = resolvePythonExecutable(appRoot);
+    const res = await runCommandWithLogs(pyExe, [scriptPath, '--in', filePath, '--out', filePath, '--preset', preset]);
+    const lines = String(res.stdout || '').trim().split(/\r?\n/).filter(Boolean);
+    const parsed = JSON.parse(lines[lines.length - 1] || '{}');
+    return {
+      width: Number(parsed.width) || 0,
+      height: Number(parsed.height) || 0,
+      preset: parsed.preset || preset
+    };
+  } catch (err) {
+    onLog?.('warn', `[Image Translate] Thumbnail resize skipped (${err.message}).`);
+    return { width: 0, height: 0, preset };
+  }
+}
+
 async function translateImageViaGeminiApi({
   imagePath,
   outputDir = '',
   outputFilename = '',
   customKhmerText = '',
+  outputSize = 'fb_reels_1080x1920',
   apiKey,
   onLog
 }) {
@@ -116,7 +140,8 @@ async function translateImageViaGeminiApi({
           : `${path.basename(imagePath, srcExt)}_kh`;
       const finalPath = resolveUniqueOutputPath(outDir, stem, outExt, imagePath);
       fs.writeFileSync(finalPath, Buffer.from(imgPart.data, 'base64'));
-      onLog?.('success', `[Image Translate API] Saved -> "${finalPath}"`);
+      const resized = await applyThumbnailPreset(finalPath, outputSize, onLog);
+      onLog?.('success', `[Image Translate API] Saved -> "${finalPath}"${resized.width ? ` (${resized.width}x${resized.height})` : ''}`);
       return {
         ok: true,
         outputPath: finalPath,
@@ -124,6 +149,9 @@ async function translateImageViaGeminiApi({
         mediaUrl: `media://image?path=${encodeURIComponent(finalPath)}`,
         khmerTitle,
         detectedLines: [],
+        width: resized.width || 0,
+        height: resized.height || 0,
+        outputSize: resized.preset || outputSize,
         provider: 'gemini-api',
         model
       };
@@ -140,6 +168,7 @@ async function translateImageToKhmer({
   outputDir = '',
   outputFilename = '',
   customKhmerText = '',
+  outputSize = 'fb_reels_1080x1920',
   settings = {},
   geminiRouterManager = null,
   onLog = null
@@ -177,6 +206,7 @@ async function translateImageToKhmer({
               output_filename: String(outputFilename || '').trim(),
               custom_khmer_text: String(customKhmerText || '').trim(),
               model: routerModel,
+              output_size: String(outputSize || 'fb_reels_1080x1920').trim().toLowerCase(),
               auto_ocr_title: true
             })
           },
@@ -191,6 +221,9 @@ async function translateImageToKhmer({
             mediaUrl: `media://image?path=${encodeURIComponent(res.output_path)}`,
             khmerTitle: res.khmer_title || '',
             detectedLines: Array.isArray(res.detected_lines) ? res.detected_lines : [],
+            width: Number(res.width) || 0,
+            height: Number(res.height) || 0,
+            outputSize: res.output_size || outputSize,
             provider: 'gemini-router',
             model: res.model || routerModel
           };
@@ -212,6 +245,7 @@ async function translateImageToKhmer({
         outputDir: cleanOutDir,
         outputFilename,
         customKhmerText,
+        outputSize,
         apiKey: key,
         onLog
       });
@@ -226,8 +260,53 @@ async function translateImageToKhmer({
   );
 }
 
+async function resizeImageToOutputPreset({
+  imagePath,
+  outputDir = '',
+  outputFilename = '',
+  outputSize = 'fb_reels_1080x1920',
+  onLog = null
+}) {
+  const cleanPath = String(imagePath || '').trim();
+  if (!cleanPath || !fs.existsSync(cleanPath)) {
+    throw new Error(`រកមិនឃើញឯកសាររូបភាព៖ ${cleanPath}`);
+  }
+  const preset = String(outputSize || 'fb_reels_1080x1920').trim().toLowerCase();
+  const srcExt = path.extname(cleanPath).toLowerCase() || '.jpg';
+  const targetExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(srcExt) ? srcExt : '.jpg';
+  const outDir = String(outputDir || '').trim() || path.dirname(cleanPath);
+  fs.mkdirSync(outDir, { recursive: true });
+  const suffix = preset === 'original' ? '_copy' : `_${preset}`;
+  const stem = outputFilename
+    ? path.basename(outputFilename, path.extname(outputFilename))
+    : `${path.basename(cleanPath, srcExt)}${suffix}`;
+  const finalPath = resolveUniqueOutputPath(outDir, stem, targetExt, cleanPath);
+
+  const appRoot = path.resolve(__dirname, '..');
+  const scriptPath = path.join(appRoot, 'scripts', 'resize_thumbnail.py');
+  const pyExe = resolvePythonExecutable(appRoot);
+  const res = await runCommandWithLogs(pyExe, [scriptPath, '--in', cleanPath, '--out', finalPath, '--preset', preset]);
+  const lines = String(res.stdout || '').trim().split(/\r?\n/).filter(Boolean);
+  const parsed = JSON.parse(lines[lines.length - 1] || '{}');
+  onLog?.('success', `[Image Resize] Saved -> "${finalPath}" (${parsed.width || 0}x${parsed.height || 0})`);
+  return {
+    ok: true,
+    outputPath: finalPath,
+    filename: path.basename(finalPath),
+    mediaUrl: `media://image?path=${encodeURIComponent(finalPath)}`,
+    khmerTitle: path.basename(cleanPath, srcExt),
+    detectedLines: [],
+    width: Number(parsed.width) || 0,
+    height: Number(parsed.height) || 0,
+    outputSize: parsed.preset || preset,
+    provider: 'local-resize',
+    model: 'resize-only'
+  };
+}
+
 module.exports = {
   translateImageToKhmer,
+  resizeImageToOutputPreset,
   sanitizeFilenamePart,
   resolveUniqueOutputPath
 };

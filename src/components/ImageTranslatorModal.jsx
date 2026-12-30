@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   FolderOpen,
   Image as ImageIcon,
   ImagePlus,
   Loader2,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -15,29 +17,123 @@ import {
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
 
+const DEFAULT_OUTPUT_SIZE = 'fb_reels_1080x1920';
+const OUTPUT_SIZE_STORAGE_KEY = 'od_img_translator_output_size';
+
+const OUTPUT_SIZE_OPTIONS = [
+  {
+    id: 'fb_reels_1080x1920',
+    label: 'Facebook Reels / Story (1080×1920 • 9:16 ពេញអេក្រង់)',
+    short: '9:16',
+    hint: 'សមបំផុតសម្រាប់ Facebook Reels — ពេញក្រឡា 9:16 គ្មានរបារក្រហម/ខៀវ ហើយដាក់ Blur ស្អាតលើ/ក្រោមដើម្បីកុំឱ្យកាត់អក្សរខ្មែរ។'
+  },
+  {
+    id: 'fb_reels_fill_1080x1920',
+    label: 'Facebook Reels Full-Bleed (1080×1920 • ពេញគែម 100%)',
+    short: '9:16 Full',
+    hint: 'ពង្រីកពេញគែម 1080×1920 គ្មាន Blur សោះ — កាត់គែមឆ្វេង/ស្តាំបន្តិចបើរូបដើមមិនមែន 9:16។'
+  },
+  {
+    id: 'fb_4x5_1080x1350',
+    label: 'Facebook Post បញ្ឈរ (1080×1350 • 4:5)',
+    short: '4:5',
+    hint: 'សម្រាប់ Post រូបភាពបញ្ឈរលើ Facebook Feed — ធំច្បាស់ពេញអេក្រង់ទូរស័ព្ទ។'
+  },
+  {
+    id: 'fb_1280x720',
+    label: 'Facebook Video / YouTube (1280×720 • 16:9)',
+    short: '1280×720',
+    hint: 'សម្រាប់វីដេអូផ្តេក YouTube / Watch ប៉ុណ្ណោះ — កុំប្រើសម្រាប់ Reels (វានឹងមានរបារលើ/ក្រោម)។'
+  },
+  {
+    id: 'fb_1200x630',
+    label: 'Facebook Link / Share (1200×630)',
+    short: '1200×630',
+    hint: 'សម្រាប់រូបភាព Link Preview / Share លើ Facebook។'
+  },
+  {
+    id: 'original',
+    label: 'ទំហំដើម (Original)',
+    short: 'Original',
+    hint: 'រក្សាទំហំ និងសមាមាត្រដើមទាំងស្រុង មិនកាត់ ឬដាក់ Blur បន្ថែមទេ។'
+  }
+];
+
 export default function ImageTranslatorModal({
   open,
   hasSelectedVideo = false,
   onUseAsIntroThumb,
   onNotify,
+  onStatusChange,
+  onTranslateComplete,
   onClose
 }) {
   const [items, setItems] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [outputDir, setOutputDir] = useState('');
+  const [outputSize, setOutputSize] = useState(() => {
+    try {
+      const saved = String(localStorage.getItem(OUTPUT_SIZE_STORAGE_KEY) || '').trim();
+      if (OUTPUT_SIZE_OPTIONS.some((opt) => opt.id === saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_OUTPUT_SIZE;
+  });
+  const selectedSizeOpt =
+    OUTPUT_SIZE_OPTIONS.find((opt) => opt.id === outputSize) || OUTPUT_SIZE_OPTIONS[0];
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OUTPUT_SIZE_STORAGE_KEY, outputSize);
+    } catch {
+      // ignore storage errors
+    }
+  }, [outputSize]);
   const [isDragging, setIsDragging] = useState(false);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const runStartedAtRef = useRef(0);
 
   const selectedItem = items.find((it) => it.id === selectedId) || items[0] || null;
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => {
-      if (e.key === 'Escape' && !isBatchRunning) onClose?.();
+      if (e.key === 'Escape') onClose?.();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, isBatchRunning, onClose]);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!isBatchRunning) {
+      setElapsedSec(0);
+      runStartedAtRef.current = 0;
+      return;
+    }
+    if (!runStartedAtRef.current) runStartedAtRef.current = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - runStartedAtRef.current) / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isBatchRunning]);
+
+  useEffect(() => {
+    const runningCount = items.filter((it) => it.status === 'processing').length;
+    const doneCount = items.filter((it) => it.status === 'done').length;
+    const errorCount = items.filter((it) => it.status === 'error').length;
+    onStatusChange?.({
+      runningCount,
+      doneCount,
+      errorCount,
+      totalCount: items.length,
+      isBatchRunning: isBatchRunning || runningCount > 0,
+      elapsedSec
+    });
+  }, [items, isBatchRunning, elapsedSec, onStatusChange]);
 
   const appendImageEntries = useCallback((picked = []) => {
     const valid = (picked || []).filter(
@@ -101,7 +197,8 @@ export default function ImageTranslatorModal({
           imagePath: itemSnapshot.filePath,
           outputDir,
           outputFilename: itemSnapshot.customOutputFilename || '',
-          customKhmerText: itemSnapshot.customKhmerText || ''
+          customKhmerText: itemSnapshot.customKhmerText || '',
+          outputSize
         });
         if (!res?.ok || !res?.outputPath) {
           throw new Error(res?.error || 'Image translation failed');
@@ -116,12 +213,14 @@ export default function ImageTranslatorModal({
                   outputFilename: res.filename || '',
                   resultMediaUrl: `${res.mediaUrl}${res.mediaUrl.includes('?') ? '&' : '?'}t=${Date.now()}`,
                   khmerTitle: res.khmerTitle || it.khmerTitle,
+                  width: Number(res.width) || 0,
+                  height: Number(res.height) || 0,
                   error: ''
                 }
               : it
           )
         );
-        return true;
+      return true;
       } catch (err) {
         const msg = String(err?.message || 'មិនអាចបកប្រែរូបភាពបានទេ');
         setItems((prev) =>
@@ -132,18 +231,83 @@ export default function ImageTranslatorModal({
         return false;
       }
     },
-    [outputDir]
+    [outputDir, outputSize]
   );
+
+  const handleResizeSelectedOnly = async () => {
+    if (!selectedItem || selectedItem.status === 'processing' || isBatchRunning) return;
+    const id = selectedItem.id;
+    setIsBatchRunning(true);
+    setItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, status: 'processing', error: '' } : it))
+    );
+    try {
+      const res = await window.odApi?.resizeImage?.({
+        imagePath: selectedItem.filePath,
+        outputDir,
+        outputFilename: selectedItem.customOutputFilename || '',
+        outputSize
+      });
+      if (!res?.ok || !res?.outputPath) {
+        throw new Error(res?.error || 'Resize failed');
+      }
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === id
+            ? {
+                ...it,
+                status: 'done',
+                outputPath: res.outputPath,
+                outputFilename: res.filename || '',
+                resultMediaUrl: `${res.mediaUrl}${res.mediaUrl.includes('?') ? '&' : '?'}t=${Date.now()}`,
+                khmerTitle: res.khmerTitle || it.khmerTitle,
+                width: Number(res.width) || 0,
+                height: Number(res.height) || 0,
+                error: ''
+              }
+            : it
+        )
+      );
+      onTranslateComplete?.({
+        ok: true,
+        okCount: 1,
+        totalCount: 1,
+        lastFilename: res.filename || selectedItem.name,
+        outputPath: res.outputPath,
+        wasHidden: !openRef.current
+      });
+      if (openRef.current) {
+        onNotify?.(`ប្តូរខ្នាតរួចរាល់ (${res.width}×${res.height})!`, 'success');
+      }
+    } catch (err) {
+      const msg = String(err?.message || 'មិនអាចប្តូរខ្នាតរូបភាពបានទេ');
+      setItems((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, status: 'error', error: msg } : it))
+      );
+      onNotify?.(msg, 'error');
+    } finally {
+      setIsBatchRunning(false);
+    }
+  };
 
   const handleTranslateSelected = async () => {
     if (!selectedItem || selectedItem.status === 'processing' || isBatchRunning) return;
     setIsBatchRunning(true);
     try {
       const ok = await translateSingleItem(selectedItem);
-      onNotify?.(
-        ok ? 'បកប្រែរូបភាពទៅខ្មែររួចរាល់!' : 'បកប្រែរូបភាពបរាជ័យ — សូមព្យាយាមម្តងទៀត',
-        ok ? 'success' : 'error'
-      );
+      onTranslateComplete?.({
+        ok,
+        okCount: ok ? 1 : 0,
+        totalCount: 1,
+        lastFilename: selectedItem.name,
+        wasHidden: !openRef.current
+      });
+      if (openRef.current) {
+        onNotify?.(
+          ok ? 'បកប្រែរូបភាពទៅខ្មែររួចរាល់!' : 'បកប្រែរូបភាពបរាជ័យ — សូមព្យាយាមម្តងទៀត',
+          ok ? 'success' : 'error'
+        );
+      }
     } finally {
       setIsBatchRunning(false);
     }
@@ -167,23 +331,34 @@ export default function ImageTranslatorModal({
           }
         })
       );
-      onNotify?.(
-        `បកប្រែរូបភាពរួចរាល់ ${okCount}/${targets.length}`,
-        okCount === targets.length ? 'success' : 'warn'
-      );
+      onTranslateComplete?.({
+        ok: okCount > 0,
+        okCount,
+        totalCount: targets.length,
+        lastFilename: targets[targets.length - 1]?.name || '',
+        wasHidden: !openRef.current
+      });
+      if (openRef.current) {
+        onNotify?.(
+          `បកប្រែរូបភាពរួចរាល់ ${okCount}/${targets.length}`,
+          okCount === targets.length ? 'success' : 'warn'
+        );
+      }
     } finally {
       setIsBatchRunning(false);
     }
   };
-
-  if (!open) return null;
 
   const pendingCount = items.filter((it) => it.status === 'queued' || it.status === 'error').length;
   const doneCount = items.filter((it) => it.status === 'done').length;
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-md flex items-center justify-center p-4 select-none"
+      className={
+        open
+          ? 'fixed inset-0 z-[70] bg-black/60 backdrop-blur-md flex items-center justify-center p-4 select-none'
+          : 'hidden'
+      }
       onDragOver={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -237,14 +412,23 @@ export default function ImageTranslatorModal({
           <div className="flex items-center gap-2">
             {items.length > 0 && (
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/[0.08] border border-white/[0.12] text-white/80">
-                {doneCount}/{items.length} Done
+                {doneCount}/{items.length} Done{isBatchRunning && elapsedSec > 0 ? ` • ${elapsedSec}s` : ''}
               </span>
             )}
             <button
               type="button"
-              disabled={isBatchRunning}
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/[0.12] text-white/60 hover:text-white disabled:opacity-40 transition"
+              title="លាក់ផ្ទាំងទុក (កិច្ចការនៅតែបន្តធ្វើក្នុងផ្ទៃខាងក្រោយ ហើយនឹងប្រាប់ពេលរួចរាល់)"
+              className="inline-flex items-center gap-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] px-2 py-1 text-[11px] font-medium text-white/85 hover:text-white transition khmer-safe"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>លាក់</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              title={isBatchRunning ? 'លាក់ផ្ទាំងទុក (ការបកប្រែនៅតែបន្ត)' : 'បិទ'}
+              className="p-1.5 rounded-lg hover:bg-white/[0.12] text-white/60 hover:text-white transition"
             >
               <X className="w-4 h-4" />
             </button>
@@ -310,6 +494,28 @@ export default function ImageTranslatorModal({
                 </span>
                 <FolderOpen className="w-3.5 h-3.5 text-[#FF9F0A] shrink-0" />
               </button>
+            </div>
+
+            {/* Output size preset (Facebook Thumbnail default) */}
+            <div className="rounded-xl border border-white/[0.10] bg-white/[0.04] p-2.5 flex flex-col gap-1.5">
+              <span className="text-[11px] font-medium text-white/65 khmer-safe">
+                ខ្នាតរូបភាពបកប្រែរួច (Thumbnail Size)
+              </span>
+              <select
+                disabled={isBatchRunning}
+                value={outputSize}
+                onChange={(e) => setOutputSize(e.target.value)}
+                className="w-full rounded-lg bg-black/35 border border-white/[0.12] px-2.5 py-1.5 text-[11.5px] text-[#f5f5f7] focus:outline-none focus:border-[#0A84FF] khmer-safe"
+              >
+                {OUTPUT_SIZE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id} className="bg-[#181a22] text-white">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[10px] text-white/45 khmer-safe">
+                {selectedSizeOpt.hint}
+              </span>
             </div>
 
             {/* Custom options for selected image */}
@@ -452,27 +658,42 @@ export default function ImageTranslatorModal({
               )}
 
               {selectedItem && (
-                <button
-                  type="button"
-                  disabled={isBatchRunning || selectedItem.status === 'processing'}
-                  onClick={handleTranslateSelected}
-                  className="mac-btn-primary w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold disabled:opacity-45 khmer-safe"
-                >
-                  {selectedItem.status === 'processing' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : selectedItem.status === 'done' ? (
-                    <RefreshCw className="w-4 h-4" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isBatchRunning || selectedItem.status === 'processing'}
+                    onClick={handleTranslateSelected}
+                    className="mac-btn-primary w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold disabled:opacity-45 khmer-safe"
+                  >
+                    {selectedItem.status === 'processing' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : selectedItem.status === 'done' ? (
+                      <RefreshCw className="w-4 h-4" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    <span>
+                      {selectedItem.status === 'processing'
+                        ? `កំពុងបកប្រែ... (${elapsedSec}s)`
+                        : selectedItem.status === 'done'
+                          ? 'បកប្រែរូបនេះម្តងទៀត'
+                          : 'បកប្រែរូបភាពនេះ'}
+                    </span>
+                  </button>
+
+                  {outputSize !== 'original' && (
+                    <button
+                      type="button"
+                      disabled={isBatchRunning || selectedItem.status === 'processing'}
+                      onClick={handleResizeSelectedOnly}
+                      title="បើរូបដើមមានអក្សរខ្មែររួចហើយ ចុចប៊ូតុងនេះដើម្បីប្តូរខ្នាតទៅ Reels 9:16 / Thumbnail ភ្លាមៗ (<1s)"
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.14] px-3 py-1.5 text-[11.5px] font-medium text-[#e8f4ff] disabled:opacity-40 transition khmer-safe"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 text-[#64D2FF]" />
+                      <span>ប្តូរខ្នាតទៅ {selectedSizeOpt.short} (&lt;1s • រូបខ្មែរស្រាប់)</span>
+                    </button>
                   )}
-                  <span>
-                    {selectedItem.status === 'processing'
-                      ? 'កំពុងបកប្រែ...'
-                      : selectedItem.status === 'done'
-                        ? 'បកប្រែរូបនេះម្តងទៀត'
-                        : 'បកប្រែរូបភាពនេះ'}
-                  </span>
-                </button>
+                </div>
               )}
             </div>
           </div>
@@ -515,12 +736,19 @@ export default function ImageTranslatorModal({
 
                   {/* Translated */}
                   <div className="min-h-0 flex flex-col rounded-2xl border border-white/[0.12] bg-black/35 overflow-hidden">
-                    <div className="shrink-0 px-3 py-2 border-b border-white/[0.08] flex items-center justify-between text-[11.5px]">
-                      <span className="font-semibold text-[#64D2FF] khmer-safe">
-                        រូបភាពបកប្រែរួច (Khmer)
-                      </span>
+                    <div className="shrink-0 px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2 text-[11.5px]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-[#64D2FF] khmer-safe whitespace-nowrap">
+                          រូបភាពបកប្រែរួច (Khmer)
+                        </span>
+                        {selectedItem.width > 0 && selectedItem.height > 0 && (
+                          <span className="rounded bg-[#0A84FF]/20 border border-[#0A84FF]/40 px-1.5 py-0.5 text-[10px] font-mono text-[#8acaff] shrink-0">
+                            {selectedItem.width}×{selectedItem.height}
+                          </span>
+                        )}
+                      </div>
                       {selectedItem.outputFilename && (
-                        <span className="text-[#30D158] truncate max-w-[200px] khmer-safe" title={selectedItem.outputPath}>
+                        <span className="text-[#30D158] truncate max-w-[180px] khmer-safe" title={selectedItem.outputPath}>
                           {selectedItem.outputFilename}
                         </span>
                       )}
@@ -529,9 +757,20 @@ export default function ImageTranslatorModal({
                       {selectedItem.status === 'processing' ? (
                         <div className="flex flex-col items-center gap-2.5 text-center px-4">
                           <Loader2 className="w-8 h-8 animate-spin text-[#64D2FF]" />
-                          <span className="text-[12.5px] text-white/75 khmer-safe">
-                            កំពុងលុបអក្សរដើម និងបកប្រែជាអក្សរខ្មែរ... (~30-45s)
+                          <span className="text-[12.5px] text-white/80 khmer-safe">
+                            កំពុងបកប្រែជាអក្សរខ្មែរ... <span className="font-mono text-[#64D2FF]">{elapsedSec}s</span>
                           </span>
+                          <span className="text-[11px] text-white/50 khmer-safe">
+                            អ្នកអាចចុច «លាក់» ខាងលើដើម្បីបន្តធ្វើការផ្សេង ហើយកម្មវិធីនឹងប្រាប់ពេលរួចរាល់
+                          </span>
+                          <button
+                            type="button"
+                            onClick={onClose}
+                            className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-white/[0.10] hover:bg-white/[0.18] border border-white/[0.16] px-3 py-1 text-[11.5px] font-medium text-white transition khmer-safe"
+                          >
+                            <Minimize2 className="w-3.5 h-3.5" />
+                            <span>លាក់ផ្ទាំងទុក</span>
+                          </button>
                         </div>
                       ) : selectedItem.resultMediaUrl ? (
                         <img

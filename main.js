@@ -112,7 +112,7 @@ const {
   setupLocalNllbModel
 } = require('./electron/translator');
 const { GeminiRouterManager } = require('./electron/geminiRouterManager');
-const { translateImageToKhmer } = require('./electron/imageTranslator');
+const { translateImageToKhmer, resizeImageToOutputPreset } = require('./electron/imageTranslator');
 const { extractAndTranslateScreenText, sanitizeOcrRegions } = require('./electron/visionSubtitles');
 const { resolveGroqKeys, fetchAvailableGroqChatModels } = require('./electron/groqClient');
 const { buildFFmpegExportCommand } = require('./electron/ffmpegBuilder');
@@ -886,8 +886,19 @@ function registerIpcHandlers() {
       outputDir: payload?.outputDir || '',
       outputFilename: payload?.outputFilename || '',
       customKhmerText: payload?.customKhmerText || '',
+      outputSize: payload?.outputSize || 'fb_1280x720',
       settings,
       geminiRouterManager,
+      onLog: sendLog
+    });
+  });
+
+  handleIpc('ai:resize-image', async (_event, payload = {}) => {
+    return resizeImageToOutputPreset({
+      imagePath: payload?.imagePath,
+      outputDir: payload?.outputDir || '',
+      outputFilename: payload?.outputFilename || '',
+      outputSize: payload?.outputSize || 'fb_1280x720',
       onLog: sendLog
     });
   });

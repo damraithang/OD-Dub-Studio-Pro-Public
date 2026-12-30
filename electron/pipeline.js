@@ -179,7 +179,7 @@ class PipelineRunner {
     this.gpuSepSemaphore = new AsyncSemaphore(cpuThreads >= 48 ? 4 : (cpuThreads >= 32 ? 3 : (cpuThreads >= 16 ? 2 : 1)));
     this.localAsrSemaphore = new AsyncSemaphore(cpuThreads >= 48 ? 4 : (cpuThreads >= 32 ? 3 : (cpuThreads >= 16 ? 2 : 1)));
     this.ttsSemaphore = new AsyncSemaphore(8);
-    this.onlineTtsSemaphore = new AsyncSemaphore(6);
+    this.onlineTtsSemaphore = new AsyncSemaphore(cpuThreads >= 32 ? 12 : (cpuThreads >= 16 ? 8 : 6));
     this.nvencSemaphore = new AsyncSemaphore(cpuThreads >= 16 ? 5 : 3);
     this.exportCopySemaphore = new AsyncSemaphore(4);
     this.asrGroqCursor = 0;
@@ -468,6 +468,10 @@ class PipelineRunner {
 
       if (workingSubtitles.length === 0) {
         if (screenTextOnlyMode) {
+          // Overlap GPU Demucs vocal separation with Stage 2 PyAV decode + Vision OCR network wait
+          if (settings?.ttsEngine !== 'mms-offline') {
+            startBgSeparationAsync();
+          }
           this.onLog('info', `[Stage 2/6 Screen OCR Only] Extracting text strictly from ${safeOcrRegions.length} selected region(s) (audio ASR skipped)...`);
           this.emitStage(video.id, 'transcribe', 35);
           const ocrRes = await extractAndTranslateScreenText({

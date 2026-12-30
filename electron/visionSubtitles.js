@@ -167,7 +167,7 @@ function mergeSequentialOcrCues(rawCues) {
 }
 
 async function callRouterVisionOcrBoard({ endpoint, model, boardDataUrl, items, signal = null }) {
-  const timeoutSig = AbortSignal.timeout(85000);
+  const timeoutSig = AbortSignal.timeout(95000);
   const fetchSig = signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
   const response = await fetch(endpoint, {
     method: 'POST',
@@ -204,7 +204,7 @@ async function callRouterVisionOcrBoard({ endpoint, model, boardDataUrl, items, 
 
 async function callGeminiApiVisionOcrBoard({ apiKey, model, base64, items, signal = null }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const timeoutSig = AbortSignal.timeout(85000);
+  const timeoutSig = AbortSignal.timeout(95000);
   const fetchSig = signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
   const response = await fetch(url, {
     method: 'POST',
@@ -453,7 +453,7 @@ async function extractAndTranslateScreenText({
     let keyCursor = Math.max(0, Math.min(Math.max(0, geminiKeys.length - 1), Number(settings?.activeGeminiKeyIndex) || 0));
     let usedProvider = routerEndpoint ? 'gemini-router' : 'gemini-api';
     const concurrency = routerEndpoint
-      ? Math.max(1, Math.min(3, routerReadyCount))
+      ? Math.max(1, Math.min(6, routerReadyCount))
       : Math.max(1, Math.min(2, geminiKeys.length));
     let boardCursor = 0;
     let boardsDone = 0;

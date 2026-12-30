@@ -2,9 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
+  Image as ImageIcon,
+  Loader2,
   ScanText,
-  Settings
+  Settings,
+  X
 } from 'lucide-react';
 import { ASR_MODEL_OPTIONS, createDefaultProjectState } from './constants/studio';
 import { applyTheme, getStoredThemeId, resolveTheme } from './constants/themes';
@@ -36,6 +40,7 @@ import RouterAccountQuotaList, {
 import StartupReadinessModal from './components/StartupReadinessModal';
 import ImageTranslatorModal from './components/ImageTranslatorModal';
 import ThemePicker from './components/ThemePicker';
+import TitlebarWalker from './components/TitlebarWalker';
 import Toast from './components/Toast';
 
 function mergeKeyStatusUpdate(prev, update) {
@@ -86,6 +91,16 @@ export default function App() {
   const [showLogDrawer, setShowLogDrawer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showImageTranslator, setShowImageTranslator] = useState(false);
+  const [imageTranslatorStatus, setImageTranslatorStatus] = useState({
+    runningCount: 0,
+    doneCount: 0,
+    errorCount: 0,
+    totalCount: 0,
+    isBatchRunning: false,
+    elapsedSec: 0
+  });
+  const [imageTranslatorUnread, setImageTranslatorUnread] = useState(false);
+  const [imageTranslatorLastOk, setImageTranslatorLastOk] = useState(true);
 
   const [isIngesting, setIsIngesting] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -1577,7 +1592,7 @@ export default function App() {
   };
 
   // Pipeline & Export Execution
-  const BATCH_PRESETS = [4, 7, 10];
+  const BATCH_PRESETS = [4, 7, 10, 14, 18];
   const resolveBatchConcurrency = (raw) => {
     const val = Math.round(Number(raw) || 4);
     return BATCH_PRESETS.reduce(
@@ -2674,23 +2689,25 @@ export default function App() {
           window.odApi?.toggleMaximizeWindow?.();
         }}
         className={[
-          'mac-titlebar mac-toolbar shrink-0 h-11 pr-3.5 flex items-center justify-between gap-3 relative z-30',
+          'mac-titlebar mac-toolbar shrink-0 h-[66px] pr-3.5 flex items-center justify-between gap-3 relative z-30',
           windowState.platform === 'darwin' ? 'pl-[76px]' : 'pl-3.5'
         ].join(' ')}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
+        <TitlebarWalker onNotify={showToast} />
+
+        <div className="relative z-10 flex items-center gap-2.5 shrink-0 min-w-0">
           <img
             src="./app-icon.png"
             alt="OD Dub Studio Pro"
             draggable={false}
-            className="v30-logo-float w-8 h-8 object-contain select-none shrink-0 drop-shadow-[0_4px_12px_rgba(255,255,255,0.20)]"
+            className="v30-logo-float w-10 h-10 object-contain select-none shrink-0 drop-shadow-[0_4px_12px_rgba(255,255,255,0.20)]"
           />
-          <h1 className="text-[14px] font-semibold tracking-tight text-white/95 truncate">
+          <h1 className="text-[15px] font-semibold tracking-tight text-white/95 truncate">
             OD Dub Studio Pro
           </h1>
         </div>
 
-        <div className="mac-no-drag flex items-center gap-2 shrink-0">
+        <div className="mac-no-drag relative z-10 flex items-center gap-2 shrink-0">
           <div className="hidden lg:flex items-center gap-2 rounded-full bg-white/[0.07] backdrop-blur-xl border border-white/[0.14] px-3 py-1 text-[11.5px] text-white/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
             <div ref={modelPopoverRef} className="relative flex items-center">
               <button
@@ -3123,7 +3140,14 @@ export default function App() {
             onExportDubAudio={handleExportDubAudio}
             onExportSrt={handleExportSrt}
             onAddCue={handleAddSubtitleCue}
-            onOpenImageTranslator={() => setShowImageTranslator(true)}
+            onOpenImageTranslator={() => {
+              setImageTranslatorUnread(false);
+              setShowImageTranslator(true);
+            }}
+            imageTranslatorState={{
+              running: imageTranslatorStatus.isBatchRunning,
+              unreadDone: imageTranslatorUnread
+            }}
             onUpdateCue={(cueId, patch) => {
               const affectsAudio =
                 Object.prototype.hasOwnProperty.call(patch, 'echoPct') ||
@@ -3525,8 +3549,98 @@ export default function App() {
           }))
         }
         onNotify={showToast}
+        onStatusChange={setImageTranslatorStatus}
+        onTranslateComplete={({ ok, okCount, totalCount, lastFilename, wasHidden }) => {
+          setImageTranslatorLastOk(Boolean(ok));
+          if (wasHidden) {
+            setImageTranslatorUnread(true);
+          }
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              const ctx = new AudioCtx();
+              const notes = ok ? [659.25, 880] : [330, 261.63];
+              notes.forEach((freq, i) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.value = freq;
+                const t0 = ctx.currentTime + i * 0.14;
+                gain.gain.setValueAtTime(0.001, t0);
+                gain.gain.exponentialRampToValueAtTime(0.08, t0 + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(t0);
+                osc.stop(t0 + 0.24);
+              });
+              setTimeout(() => ctx.close?.().catch(() => {}), 800);
+            }
+          } catch {
+            // ignore Web Audio autoplay errors
+          }
+          if (wasHidden) {
+            const msg = ok
+              ? `✓ បកប្រែរូបភាពរួចរាល់ (${okCount}/${totalCount})${lastFilename ? ` — ${lastFilename}` : ''}`
+              : `បកប្រែរូបភាពបរាជ័យ (${okCount}/${totalCount})`;
+            showToast(msg, ok ? 'success' : 'error');
+            try {
+              if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                new Notification('OD Dub Studio Pro', { body: msg });
+              }
+            } catch {
+              // ignore notification error
+            }
+          }
+        }}
         onClose={() => setShowImageTranslator(false)}
       />
+
+      {!showImageTranslator && (imageTranslatorStatus.isBatchRunning || imageTranslatorUnread) && (
+        <div
+          className={[
+            'fixed bottom-5 right-5 z-[68] flex items-center gap-2 rounded-full border px-3.5 py-2 shadow-2xl backdrop-blur-xl cursor-pointer transition',
+            imageTranslatorStatus.isBatchRunning
+              ? 'bg-[#0A84FF]/25 hover:bg-[#0A84FF]/35 border-[#0A84FF]/55 text-[#eaf5ff]'
+              : imageTranslatorLastOk
+                ? 'bg-[#30D158]/25 hover:bg-[#30D158]/35 border-[#30D158]/65 text-[#dcffe5] animate-pulse'
+                : 'bg-[#FF453A]/25 hover:bg-[#FF453A]/35 border-[#FF453A]/60 text-[#ffd2cf]'
+          ].join(' ')}
+          onClick={() => {
+            setImageTranslatorUnread(false);
+            setShowImageTranslator(true);
+          }}
+        >
+          {imageTranslatorStatus.isBatchRunning ? (
+            <Loader2 className="w-4 h-4 animate-spin text-[#64D2FF] shrink-0" />
+          ) : imageTranslatorLastOk ? (
+            <CheckCircle2 className="w-4 h-4 text-[#30D158] shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-[#FF453A] shrink-0" />
+          )}
+          <ImageIcon className="w-3.5 h-3.5 opacity-80 shrink-0" />
+          <span className="text-[12px] font-semibold whitespace-nowrap khmer-safe">
+            {imageTranslatorStatus.isBatchRunning
+              ? `កំពុងបកប្រែរូប (${imageTranslatorStatus.doneCount}/${imageTranslatorStatus.totalCount})${imageTranslatorStatus.elapsedSec > 0 ? ` • ${imageTranslatorStatus.elapsedSec}s` : ''}`
+              : imageTranslatorLastOk
+                ? `បកប្រែរូបរួចរាល់ (${imageTranslatorStatus.doneCount}/${imageTranslatorStatus.totalCount}) — ចុចមើល`
+                : 'បកប្រែរូបបរាជ័យ — ចុចមើល'}
+          </span>
+          {!imageTranslatorStatus.isBatchRunning && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setImageTranslatorUnread(false);
+              }}
+              title="បិទសញ្ញាជូនដំណឹង"
+              className="ml-0.5 p-0.5 rounded-full hover:bg-white/20 text-white/75 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       <StartupReadinessModal
         open={startupModalOpen}

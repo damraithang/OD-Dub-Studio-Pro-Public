@@ -176,7 +176,7 @@ def _is_same_text_frame(sig_a, sig_b):
     return gray_mad < 7.0
 
 
-def _resize_strip(rgb_crop, max_w=820):
+def _resize_strip(rgb_crop, max_w=680):
     from PIL import Image
 
     im = Image.fromarray(rgb_crop, mode="RGB")
@@ -289,7 +289,7 @@ def _extract_region_events(video_path, regions, sample_fps=2.0, max_events=420):
     return all_events
 
 
-def build_ocr_boards(video_path, raw_regions, out_dir, sample_fps=2.0, max_per_board=12):
+def build_ocr_boards(video_path, raw_regions, out_dir, sample_fps=2.0, max_per_board=20):
     from PIL import Image, ImageDraw
 
     regions = _clamp_regions(raw_regions)
@@ -338,7 +338,7 @@ def build_ocr_boards(video_path, raw_regions, out_dir, sample_fps=2.0, max_per_b
         max_tw = max(t.width for t in labeled_tiles)
         max_th = max(t.height for t in labeled_tiles)
         aspect = max_tw / float(max(1, max_th))
-        cols = 2 if (len(labeled_tiles) > 1 and aspect < 3.4) else 1
+        cols = 2 if (len(labeled_tiles) >= 6 or (len(labeled_tiles) > 1 and aspect < 3.4)) else 1
         rows = (len(labeled_tiles) + cols - 1) // cols
         canvas_w = cols * max_tw + (cols + 1) * pad
         canvas_h = rows * max_th + (rows + 1) * pad
@@ -350,7 +350,7 @@ def build_ocr_boards(video_path, raw_regions, out_dir, sample_fps=2.0, max_per_b
             canvas.paste(tile, (x, y))
 
         out_path = os.path.join(out_dir, f"ocr_board_{b_idx}.jpg")
-        canvas.save(out_path, format="JPEG", quality=86)
+        canvas.save(out_path, format="JPEG", quality=82)
         boards.append({
             "batchIndex": b_idx,
             "imagePath": out_path,

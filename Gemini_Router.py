@@ -676,6 +676,7 @@ class ImageTranslateRequest(BaseModel):
     output_filename: Optional[str] = ""
     custom_khmer_text: Optional[str] = ""
     model: str = "gemini-3-pro"
+    output_size: str = "fb_reels_1080x1920"
     auto_ocr_title: bool = True
 
 
@@ -954,7 +955,9 @@ class AccountNode:
         return False
 
     def has_active_error(self) -> bool:
-        return bool(self.consecutive_errors > 0 or self.last_error)
+        if self.consecutive_errors >= 2:
+            return True
+        return bool(self.last_error and not is_transient_network_error(self.last_error))
 
     def has_any_error(self) -> bool:
         self._roll_daily_stats_if_needed()
@@ -1008,9 +1011,10 @@ class AccountNode:
             1 if (low_quota and any_err) else 0,
             1 if low_quota else 0,
             1 if active_err else 0,
-            1 if self.errors_today > 0 else 0,
             0 if (not prefer_trusted or self.is_trusted) else 1,
+            # Spread concurrent load across ALL healthy >30% accounts FIRST so no single account gets hammered (prevents x58 pile-up & session expiry)
             self.in_flight,
+            1 if self.errors_today > 0 else 0,
             effective_load,
             -round(fh_rem_pct, 1),
             -int(fh_rem_credits),
@@ -2262,6 +2266,19 @@ def is_gemini_web_canned_error(text: str) -> bool:
     return any(phrase in s for phrase in CANNED_GEMINI_WEB_ERROR_PHRASES)
 
 
+async def _reconnect_if_closed(node: AccountNode) -> None:
+    if node.initializing or node._recovering:
+        return
+    node._recovering = True
+    try:
+        print(f"[*] Reconnecting closed session for {node.email}...")
+        await node.initialize(pool.save_account)
+    except Exception as rec_err:
+        print(f"[!] Reconnect failed for {node.email}: {rec_err}")
+    finally:
+        node._recovering = False
+
+
 def _sanitize_windows_filename(name: str, fallback: str = "translated_image") -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", str(name or ""))
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" .")
@@ -2374,6 +2391,8 @@ async def _run_vision_json_step(
         tried.add(node.email)
         try:
             async with node.lock:
+                if not node.ready or time.time() < node.cooldown_until:
+                    continue
                 has_client_timeout = hasattr(node.client, "timeout")
                 has_watchdog = hasattr(node.client, "watchdog_timeout")
                 prev_client_timeout = getattr(node.client, "timeout", 450)
@@ -2471,26 +2490,50 @@ async def translate_image_api(req: ImageTranslateRequest):
         out_dir.mkdir(parents=True, exist_ok=True)
 
         custom_kh = str(req.custom_khmer_text or "").strip()
-        ocr_thumb = _make_ocr_thumbnail(input_file_path, tmp_dir / "src_ocr.jpg", max_dim=640)
+        ocr_thumb = _make_ocr_thumbnail(input_file_path, tmp_dir / "src_ocr.jpg", max_dim=512)
 
         # Stage 1: Fast Vision OCR + Khmer translation on lightweight thumbnail so EVERY calligraphy/vertical/pinyin region is identified
         stage1_regions: List[Dict[str, Any]] = []
         stage1_title = ""
         stage1_account = ""
+        stage1_already_khmer_only = False
         if not custom_kh:
             ocr_prompt = (
                 "Carefully inspect ALL text on this poster image—including large stylized brush calligraphy, "
                 "vertical season labels (like 第一季/第二季/第三季/第四季), small badges, red seal stamps, and Romanized/English subtitles.\n"
                 "Translate the main title and season label into natural, idiomatic Khmer script (អក្សរខ្មែរ ONLY — NEVER Romanized Khmer!).\n"
                 "Mark any Romanized/pinyin subtitle (like WOWANGUDIYI) or tiny studio stamp as action='remove' so no Chinese or English text remains.\n"
-                'Return ONLY valid JSON: {"regions": [{"original": "...", "khmer": "...", "action": "replace|remove", "role": "main title|vertical season text|English subtitle|red stamp", "position": "bottom center|middle right|bottom"}], "full_khmer_title": "..."}'
+                "Set has_foreign_text=false ONLY if ALL visible text on the image is already pure Khmer script with zero Chinese characters or English/Romanized words.\n"
+                'Return ONLY valid JSON: {"has_foreign_text": true|false, "regions": [{"original": "...", "khmer": "...", "action": "replace|remove", "role": "main title|vertical season text|English subtitle|red stamp", "position": "bottom center|middle right|bottom"}], "full_khmer_title": "..."}'
             )
             parsed_ocr, stage1_account = await _run_vision_json_step(
                 ocr_prompt, ocr_thumb, timeout_sec=28.0, max_tries=2
             )
             stage1_regions = parsed_ocr.get("regions") if isinstance(parsed_ocr.get("regions"), list) else []
             stage1_title = str(parsed_ocr.get("full_khmer_title") or "").strip()
-            print(f"[ImageTranslate Stage1 OCR] title={stage1_title!r} regions={len(stage1_regions)}")
+            has_foreign_flag = parsed_ocr.get("has_foreign_text")
+            any_foreign_orig = any(
+                re.search(r"[\u4e00-\u9fff]|[A-Za-z]{3,}", str(reg.get("original") or ""))
+                for reg in stage1_regions
+                if isinstance(reg, dict)
+            )
+            stage1_already_khmer_only = bool(
+                parsed_ocr
+                and has_foreign_flag is False
+                and not any_foreign_orig
+                and re.search(r"[\u1780-\u17b3]", stage1_title)
+            )
+            print(f"[ImageTranslate Stage1 OCR] title={stage1_title!r} regions={len(stage1_regions)} khmer_only={stage1_already_khmer_only}")
+
+        if stage1_already_khmer_only:
+            best_raw_path = input_file_path
+            used_account = stage1_account or "local"
+            used_model = "resize-only-khmer"
+            khmer_title = stage1_title
+            detected_lines = [stage1_title]
+            max_attempts = 0
+        else:
+            max_attempts = max(1, min(3, ready_count))
 
         edit_prompt = _build_clean_image_edit_prompt(stage1_regions, custom_khmer_text=custom_kh)
 
@@ -2500,11 +2543,12 @@ async def translate_image_api(req: ImageTranslateRequest):
             tried_emails.add(stage1_account)
 
         last_error: Optional[Exception] = None
-        best_raw_path: Optional[Path] = None
-        used_account = ""
-        used_model = target_model
-        khmer_title = re.sub(r"\s+", " ", custom_kh).strip() if custom_kh else stage1_title
-        detected_lines: List[str] = [ln.strip() for ln in custom_kh.splitlines() if ln.strip()] if custom_kh else []
+        if not stage1_already_khmer_only:
+            best_raw_path = None
+            used_account = ""
+            used_model = target_model
+            khmer_title = re.sub(r"\s+", " ", custom_kh).strip() if custom_kh else stage1_title
+            detected_lines = [ln.strip() for ln in custom_kh.splitlines() if ln.strip()] if custom_kh else []
         leftover_retries = 0
 
         for attempt_idx in range(max_attempts):
@@ -2520,6 +2564,8 @@ async def translate_image_api(req: ImageTranslateRequest):
             attempt_raw_path: Optional[Path] = None
             try:
                 async with node.lock:
+                    if not node.ready or time.time() < node.cooldown_until:
+                        continue
                     primary_model = target_model if (attempt_idx < 2 or target_model != "gemini-3-pro") else "gemini-3-flash"
                     candidates = [primary_model]
                     for fallback_m in ("gemini-3-pro", "gemini-3-flash", "unspecified"):
@@ -2626,15 +2672,32 @@ async def translate_image_api(req: ImageTranslateRequest):
                 continue
             except (GeminiError, APIError, GeminiTimeoutError, Exception) as e:
                 node._roll_daily_stats_if_needed()
+                err_msg = str(e).strip() or type(e).__name__
+                is_transient_net = is_transient_network_error(e)
+                is_web_glitch = is_gemini_web_canned_error(err_msg) or "No edited image" in err_msg
                 node.consecutive_errors += 1
                 node.error_count += 1
                 node.errors_today += 1
-                node.cooldown_until = time.time() + (45 if isinstance(e, (GeminiTimeoutError, asyncio.TimeoutError)) else 15)
-                err_msg = str(e).strip() or type(e).__name__
-                node.last_error = err_msg
-                node.last_error_at = time.time()
+                cooldown_sec = (
+                    30
+                    if isinstance(e, (GeminiTimeoutError, asyncio.TimeoutError))
+                    else (10 if (is_transient_net or is_web_glitch) and node.consecutive_errors == 1 else 25)
+                )
+                node.cooldown_until = time.time() + cooldown_sec
                 last_error = e
-                print(f"[ImageTranslate Stage2 Err] {node.email} -> {type(e).__name__}: {err_msg}")
+                # Do not poison healthy accounts into red Error state on single transient curl/network drops or web glitches
+                if not is_transient_net and not is_web_glitch and node.consecutive_errors >= 4:
+                    node.last_error = err_msg
+                    node.last_error_at = time.time()
+                    print(f"[ImageTranslate Stage2 Err] {node.email} -> {type(e).__name__}: {err_msg}")
+                elif (is_transient_net or is_web_glitch) and node.consecutive_errors >= 6:
+                    node.last_error = err_msg
+                    node.last_error_at = time.time()
+                    print(f"[ImageTranslate Stage2 Err] {node.email} -> {type(e).__name__}: {err_msg}")
+                else:
+                    print(f"[!] Transient image fail on {node.email} (cooling {cooldown_sec}s, failing over): {err_msg}")
+                if is_transient_net and (node.client is None or not getattr(node.client, "_running", True)):
+                    asyncio.create_task(_reconnect_if_closed(node))
                 pool.save_node_stats(node)
                 continue
             finally:
@@ -2643,9 +2706,10 @@ async def translate_image_api(req: ImageTranslateRequest):
 
             if attempt_raw_path and attempt_raw_path.is_file():
                 best_raw_path = attempt_raw_path
-                # Stage 3: Verify no untranslated Chinese/Latin text remains on the generated image
+                # Skip slow Stage 3 re-scan when Stage 1 already yielded a valid Khmer title (saves ~12-90s per poster)
+                need_stage3 = bool(req.auto_ocr_title) and not custom_kh and not re.search(r"[\u1780-\u17b3]", khmer_title)
                 rem_after_save = overall_deadline - time.monotonic()
-                if (req.auto_ocr_title or not custom_kh) and rem_after_save >= 28.0:
+                if need_stage3 and rem_after_save >= 28.0:
                     ver_thumb = _make_ocr_thumbnail(attempt_raw_path, tmp_dir / f"ver_{attempt_idx}.jpg", max_dim=640)
                     ver_prompt = (
                         "Inspect this edited poster image carefully. Read all Khmer text rendered on it, "
@@ -2706,25 +2770,46 @@ async def translate_image_api(req: ImageTranslateRequest):
             target_ext = ".jpg"
 
         final_path = _resolve_unique_image_dest(out_dir, out_stem, target_ext, src_path=src_path)
+        out_width = 0
+        out_height = 0
+        out_preset = str(req.output_size or "fb_reels_1080x1920").strip().lower()
         try:
-            if best_raw_path.suffix.lower() != target_ext:
-                from PIL import Image as PILImage
+            scripts_dir = str(APP_ROOT / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            from resize_thumbnail import resize_image_to_preset
 
-                with PILImage.open(best_raw_path) as im:
-                    if target_ext in (".jpg", ".jpeg"):
-                        im.convert("RGB").save(final_path, format="JPEG", quality=95)
-                    elif target_ext == ".webp":
-                        im.save(final_path, format="WEBP", quality=95)
-                    else:
-                        im.save(final_path, format="PNG")
-            else:
-                shutil.copy2(str(best_raw_path), str(final_path))
-        except Exception:
-            fallback_dest = _resolve_unique_image_dest(out_dir, out_stem, best_raw_path.suffix or ".png", src_path=src_path)
-            shutil.copy2(str(best_raw_path), str(fallback_dest))
-            final_path = fallback_dest
+            resized_info = resize_image_to_preset(
+                best_raw_path,
+                final_path,
+                preset=out_preset,
+                target_ext=target_ext,
+            )
+            out_width = int(resized_info.get("width") or 0)
+            out_height = int(resized_info.get("height") or 0)
+            out_preset = str(resized_info.get("preset") or out_preset)
+        except Exception as resize_err:
+            print(f"[!] Thumbnail resize fallback ({resize_err})")
+            try:
+                if best_raw_path.suffix.lower() != target_ext:
+                    from PIL import Image as PILImage
 
-        print(f"[+] Image Translated -> {final_path}")
+                    with PILImage.open(best_raw_path) as im:
+                        out_width, out_height = im.size
+                        if target_ext in (".jpg", ".jpeg"):
+                            im.convert("RGB").save(final_path, format="JPEG", quality=95)
+                        elif target_ext == ".webp":
+                            im.save(final_path, format="WEBP", quality=95)
+                        else:
+                            im.save(final_path, format="PNG")
+                else:
+                    shutil.copy2(str(best_raw_path), str(final_path))
+            except Exception:
+                fallback_dest = _resolve_unique_image_dest(out_dir, out_stem, best_raw_path.suffix or ".png", src_path=src_path)
+                shutil.copy2(str(best_raw_path), str(fallback_dest))
+                final_path = fallback_dest
+
+        print(f"[+] Image Translated -> {final_path} ({out_width}x{out_height}, preset={out_preset})")
         return JSONResponse(
             {
                 "ok": True,
@@ -2732,6 +2817,9 @@ async def translate_image_api(req: ImageTranslateRequest):
                 "filename": final_path.name,
                 "khmer_title": khmer_title or stage1_title,
                 "detected_lines": detected_lines,
+                "width": out_width,
+                "height": out_height,
+                "output_size": out_preset,
                 "account": used_account,
                 "model": used_model,
             }
@@ -2824,6 +2912,8 @@ async def chat_completions(req: ChatCompletionRequest):
             tried_emails.add(node.email)
             try:
                 async with node.lock:
+                    if not node.ready or time.time() < node.cooldown_until:
+                        continue
                     output_text = await _generate_with_model_fallback(node, target_model)
                     had_error = bool(node.last_error or node.consecutive_errors > 0)
                     node._roll_daily_stats_if_needed()
@@ -2894,6 +2984,8 @@ async def chat_completions(req: ChatCompletionRequest):
                     print(f"[-] Error on account {node.email}: {e}")
                 else:
                     print(f"[!] Transient fail on {node.email} (cooling {cooldown_sec}s, failing over): {e}")
+                if is_transient_net and (node.client is None or not getattr(node.client, "_running", True)):
+                    asyncio.create_task(_reconnect_if_closed(node))
                 pool.save_node_stats(node)
             finally:
                 node.in_flight = max(0, node.in_flight - 1)
